@@ -3,6 +3,8 @@ name: Deploy Flutter Web to GitHub Pages
 on:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +13,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "pages"
+  group: "pages-${{ github.event.pull_request.number || github.ref }}"
   cancel-in-progress: true
 
 jobs:
@@ -40,15 +42,57 @@ jobs:
       - name: Get Flutter dependencies
         run: flutter pub get
 
+      - name: Run Flutter analyzer
+        run: flutter analyze
+
+      - name: Run Flutter tests
+        run: flutter test
+
       - name: Setup GitHub Pages
         id: pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
 
       - name: Build Flutter Web
-        run: flutter build web --release --base-href "${{ steps.pages.outputs.base_path }}/"
+        env:
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path || '/islamic_prayer_app' }}
+        run: flutter build web --release --base-href "${PAGES_BASE_PATH}/"
 
       - name: Generate versioned offline shell
         run: python3 tool/build_offline.py
+
+      - name: Validate generated offline worker
+        run: |
+          node --check build/web/offline-worker.js
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          root = Path('build/web')
+          worker = (root / 'offline-worker.js').read_text(encoding='utf-8')
+          version = re.search(r'^const VERSION = ("[0-9a-f]{16}");$', worker, re.MULTILINE)
+          core_match = re.search(r'^const CORE = (\[.*\]);$', worker, re.MULTILINE)
+          assert version, 'offline worker is missing a generated version hash'
+          assert core_match, 'offline worker is missing its generated core list'
+          version_hash = json.loads(version.group(1))
+          assert version_hash, 'offline worker version hash is empty'
+
+          core = json.loads(core_match.group(1))
+          assert core, 'offline worker core cache is empty'
+          assert 'index.html' in core, 'offline worker does not cache the app entry point'
+          missing = [name for name in core if not (root / name).is_file()]
+          assert not missing, f'offline worker references missing build files: {missing}'
+          assert not any(name.startswith(('assets/assets/images/', 'assets/assets/audio/')) for name in core), \
+              'offline worker core unexpectedly includes bulk media assets'
+          for event in ('install', 'activate', 'message', 'fetch'):
+              assert f"self.addEventListener('{event}'" in worker, \
+                  f'offline worker is missing its {event} handler'
+          bootstrap = (root / 'flutter_bootstrap.js').read_text(encoding='utf-8')
+          assert "navigator.serviceWorker.register('offline-worker.js'" in bootstrap, \
+              'Flutter bootstrap does not register the generated offline worker'
+          print(f'Validated offline worker {version_hash}: {len(core)} core files')
+          PY
 
       - name: Disable Jekyll processing
         run: touch build/web/.nojekyll
@@ -60,6 +104,7 @@ jobs:
 
   deploy:
     name: Deploy to GitHub Pages
+    if: github.event_name != 'pull_request'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
