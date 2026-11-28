@@ -1,4 +1,5 @@
 import 'package:adhan/adhan.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -181,5 +182,67 @@ void main() {
     expect(settings.isAutoLocation, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     settings.dispose();
+  });
+
+  testWidgets(
+      'first-run keeps notification and adhan-test actions disabled until location confirmation',
+      (WidgetTester tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final settings = SettingsProvider();
+    await settings.init();
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SettingsProvider>.value(
+        value: settings,
+        child: const MaterialApp(home: PrayerSetupScreen()),
+      ),
+    );
+    await tester.pump();
+
+    expect(settings.canSchedulePrayerAlerts, isFalse);
+    expect(
+      find.textContaining('لن تُجدول تنبيهات الصلاة حتى تؤكد الموقع.'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'تفعيل الإشعارات الآن'),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'جدولة اختبار بعد دقيقة'),
+          )
+          .onPressed,
+      isNull,
+    );
+
+    settings.setManualLocation(30.0444, 31.2357, 'القاهرة، مصر');
+    await tester.pump();
+    expect(settings.canSchedulePrayerAlerts, isTrue);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'تفعيل الإشعارات الآن'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'جدولة اختبار بعد دقيقة'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    settings.dispose();
+    debugDefaultTargetPlatformOverride = null;
   });
 }
