@@ -222,6 +222,7 @@ class NotificationService {
   Future<void> scheduleDailyPrayers({
     required AdvancedPrayerTimes prayers,
     required String voiceResource,
+    required bool hasConfirmedLocation,
     bool preAdhanReminder = true,
     int preAdhanReminderMinutes = 15,
     Map<String, PrayerAlarmPreference>? alarmPreferences,
@@ -250,6 +251,13 @@ class NotificationService {
             await flutterLocalNotificationsPlugin.cancel(id);
           }
         } catch (_) {}
+      }
+
+      if (!hasConfirmedLocation) {
+        await FirdawsNativeService().schedulePrayerAlarms(
+          const <Map<String, dynamic>>[],
+        );
+        return;
       }
 
       final now = DateTime.now();

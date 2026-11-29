@@ -105,6 +105,7 @@ class _IslamicPrayerAppState extends State<IslamicPrayerApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    firdawsBootReadyNotifier.addListener(_onBootReadyChanged);
 
     final native = FirdawsNativeService();
     native.onOpenAdhanScreen = _openAdhanScreenIfNeeded;
@@ -116,13 +117,21 @@ class _IslamicPrayerAppState extends State<IslamicPrayerApp>
     );
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _syncNativeState();
+      if (firdawsBootReadyNotifier.value) {
+        unawaited(_syncNativeState());
+      }
     });
+  }
+
+  void _onBootReadyChanged() {
+    if (!mounted || !firdawsBootReadyNotifier.value) return;
+    unawaited(_syncNativeState());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    firdawsBootReadyNotifier.removeListener(_onBootReadyChanged);
     _prayerWatcherTimer?.cancel();
     final native = FirdawsNativeService();
     if (native.onOpenAdhanScreen == _openAdhanScreenIfNeeded) {
@@ -176,6 +185,7 @@ class _IslamicPrayerAppState extends State<IslamicPrayerApp>
     if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
     try {
       final settings = Provider.of<SettingsProvider>(context, listen: false);
+      if (!settings.canSchedulePrayerAlerts) return;
       settings.refreshDerivedBrightness();
       final now = DateTime.now();
       final prayerData = AdvancedPrayerTimes.calculate(
@@ -226,9 +236,10 @@ class _IslamicPrayerAppState extends State<IslamicPrayerApp>
   }
 
   Future<void> _syncNativeState() async {
-    if (!mounted) return;
+    if (!mounted || !firdawsBootReadyNotifier.value) return;
     try {
       final native = FirdawsNativeService();
+      final settings = Provider.of<SettingsProvider>(context, listen: false);
       final taps = await native.consumeNativeSalawatTaps();
       if (taps > 0 && mounted) {
         final userProv =
@@ -262,6 +273,12 @@ class _IslamicPrayerAppState extends State<IslamicPrayerApp>
       }
 
       final launchExtras = await native.consumeNativeLaunchExtras();
+      if (!settings.canSchedulePrayerAlerts) {
+        await native.schedulePrayerAlarms(const <Map<String, dynamic>>[]);
+        final ringing = await native.isAdhanRinging();
+        if (ringing['isRinging'] == true) await native.stopAdhanAlarm();
+        return;
+      }
       if (launchExtras != null && launchExtras['openAdhanAlarm'] == true) {
         _openAdhanScreenIfNeeded(
           launchExtras['voiceId']?.toString() ?? 'madinah',
@@ -289,8 +306,9 @@ class _IslamicPrayerAppState extends State<IslamicPrayerApp>
     String prayerName,
     int volumePercent,
   ) {
-    if (!mounted || _adhanOpen) return;
+    if (!mounted || _adhanOpen || !firdawsBootReadyNotifier.value) return;
     final settings = context.read<SettingsProvider>();
+    if (!settings.canSchedulePrayerAlerts) return;
     final nav = firdawsNavigatorKey.currentState;
     if (nav == null) return;
     _adhanOpen = true;

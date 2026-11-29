@@ -48,6 +48,7 @@ class _PrayerSetupScreenState extends State<PrayerSetupScreen> {
   }
 
   Future<void> _scheduleTestAdhan(SettingsProvider settings) async {
+    if (!settings.canSchedulePrayerAlerts) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -126,6 +127,7 @@ class _PrayerSetupScreenState extends State<PrayerSetupScreen> {
   }
 
   Future<void> _requestNotifications(SettingsProvider settings) async {
+    if (!settings.canSchedulePrayerAlerts) return;
     setState(() => _requestingNotifications = true);
     final granted = await NotificationService().requestReminderPermissions();
     if (!mounted) return;
@@ -212,7 +214,7 @@ class _PrayerSetupScreenState extends State<PrayerSetupScreen> {
                           Text(
                             settings.hasConfirmedLocation
                                 ? 'الموقع الحالي: ${settings.cityName}'
-                                : 'لم يتم تأكيد المدينة بعد؛ ستظهر المواقيت مؤقتًا إلى أن تختار موقعًا.',
+                                : 'لم يتم تأكيد المدينة بعد؛ ستظهر المواقيت مؤقتًا ولن تُجدول تنبيهات الصلاة حتى تؤكد الموقع.',
                             style: theme.textTheme.bodyMedium?.copyWith(
                               color: scheme.onSurfaceVariant,
                             ),
@@ -288,7 +290,8 @@ class _PrayerSetupScreenState extends State<PrayerSetupScreen> {
                           const SizedBox(height: 10),
                           FilledButton.tonalIcon(
                             onPressed: _requestingNotifications ||
-                                    !capabilities.canCheckNotificationPermission
+                                    !capabilities.canCheckNotificationPermission ||
+                                    !settings.canSchedulePrayerAlerts
                                 ? null
                                 : () => _requestNotifications(settings),
                             icon: _requestingNotifications
@@ -332,7 +335,8 @@ class _PrayerSetupScreenState extends State<PrayerSetupScreen> {
                               children: [
                                 Expanded(
                                   child: FilledButton.tonalIcon(
-                                    onPressed: _schedulingTestAlarm
+                                    onPressed: (_schedulingTestAlarm ||
+                                            !settings.canSchedulePrayerAlerts)
                                         ? null
                                         : () => _scheduleTestAdhan(settings),
                                     icon: _schedulingTestAlarm

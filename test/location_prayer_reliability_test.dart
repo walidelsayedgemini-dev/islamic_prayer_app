@@ -24,11 +24,13 @@ void main() {
         locationDetector: () => pendingLookup.future,
       );
       await settings.init();
+      expect(settings.canSchedulePrayerAlerts, isFalse);
 
       final request = settings.refreshCurrentLocation();
       expect(settings.isDetectingLocation, isTrue);
 
       settings.setManualLocation(21.4225, 39.8262, 'مكة المكرمة، السعودية');
+      expect(settings.canSchedulePrayerAlerts, isTrue);
       pendingLookup.complete(
         const DetectedLocationResult(
           succeeded: true,
@@ -68,6 +70,7 @@ void main() {
         ),
       );
       await restored.init();
+      expect(restored.canSchedulePrayerAlerts, isTrue);
       expect(restored.cityName, 'مكة المكرمة، السعودية');
       expect(restored.latitude, 21.4225);
       expect(restored.longitude, 39.8262);
@@ -91,6 +94,7 @@ void main() {
       await settings.init();
 
       expect(settings.hasConfirmedLocation, isFalse);
+      expect(settings.canSchedulePrayerAlerts, isFalse);
       expect(settings.locationSourceLabel, 'إحداثيات مؤقتة غير مؤكدة');
       expect(settings.cityName, 'لم تُحدّد مدينة بعد');
     });

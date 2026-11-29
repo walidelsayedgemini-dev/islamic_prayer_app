@@ -137,6 +137,8 @@ class SettingsProvider extends ChangeNotifier {
 
   String get locationSourceLabel => _locationSourceLabel;
   bool get hasConfirmedLocation => _hasConfirmedLocation;
+  bool get canSchedulePrayerAlerts =>
+      _isInitialized && _hasConfirmedLocation;
   bool get isDetectingLocation => _isDetectingLocation;
   String get lastLocationStatus => _lastLocationStatus;
   String? get lastLocationError => _lastLocationError;
@@ -871,6 +873,7 @@ class SettingsProvider extends ChangeNotifier {
     NotificationService().scheduleDailyPrayers(
       prayers: prayers,
       voiceResource: _adhanVoice,
+      hasConfirmedLocation: canSchedulePrayerAlerts,
       preAdhanReminder: _playPreAdhanReminder,
       preAdhanReminderMinutes: _preAdhanReminderMinutes,
       alarmPreferences: _prayerAlarmPreferences,
