@@ -15,7 +15,8 @@ class AdvancedPrayerTimes {
     required this.islamicMidnight,
     required this.duhaStart,
     DateTime? tomorrowFajr,
-  }) : tomorrowFajr = tomorrowFajr ?? prayerTimes.fajr.add(const Duration(days: 1));
+  }) : tomorrowFajr =
+            tomorrowFajr ?? prayerTimes.fajr.add(const Duration(days: 1));
 
   factory AdvancedPrayerTimes.calculate({
     required double latitude,
@@ -57,7 +58,7 @@ class AdvancedPrayerTimes {
     final targetDate = DateComponents.from(date);
     final current = PrayerTimes(coordinates, targetDate, params);
 
-    final nextDate = DateComponents.from(date.add(const Duration(days: 1)));
+    final nextDate = DateComponents.from(LocationClock.nextCalendarDay(date));
     final nextDayTimes = PrayerTimes(coordinates, nextDate, params);
 
     final nightDuration = nextDayTimes.fajr.difference(current.maghrib);

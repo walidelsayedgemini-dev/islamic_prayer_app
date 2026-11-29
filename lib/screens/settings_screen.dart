@@ -670,6 +670,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
               ),
+            if (settings.hasConfirmedLocation &&
+                settings.timeZoneId != null &&
+                settings.timeZoneSourceLabel ==
+                    'إعدادات المنطقة الزمنية في الجهاز')
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 8),
+                child: Text(
+                  'منطقة التوقيت مأخوذة من إعداد الجهاز (${settings.timeZoneId}) وليست من خدمة تحدد المنطقة بالإحداثيات؛ تأكد من ضبط الوقت والمنطقة تلقائياً في الهاتف.',
+                  softWrap: true,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.tertiary,
+                    height: 1.45,
+                  ),
+                ),
+              ),
             if (settings.lastLocationError != null) ...[
               const SizedBox(height: 4),
               _buildLocationError(context, settings),
@@ -683,6 +698,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: settings.isDetectingLocation
                   ? null
                   : (value) => _setAutomaticLocation(settings, value),
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 6),
+              child: Text(
+                'عند تعذّر GPS قد يُستخدم تحديد الموقع عبر ipwho.is أو ipapi.co. وقد تُرسل الإحداثيات إلى BigDataCloud لعرض اسم المدينة. هذه خدمات خارجية، وقد تكشف طلباتها عنوان IP؛ اختيار المدينة يدوياً بديل لا يحتاج تحديد موقع الشبكة. وعند حفظ كتاب قد يتحقق التطبيق من رابط مصدره.',
+                softWrap: true,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  height: 1.45,
+                ),
+              ),
             ),
             if (settings.isDetectingLocation) ...[
               const SizedBox(height: 2),

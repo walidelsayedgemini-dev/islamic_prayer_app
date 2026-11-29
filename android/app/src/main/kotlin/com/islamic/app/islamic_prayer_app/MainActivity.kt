@@ -19,6 +19,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.Calendar
+import java.util.TimeZone
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.islamic.app/firdaws_native"
@@ -82,6 +83,8 @@ class MainActivity : FlutterActivity() {
 
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
+                "getDeviceTimeZoneId" -> result.success(TimeZone.getDefault().id)
+
                 "startAdhanAlarm" -> {
                     val voiceId = call.argument<String>("voiceId") ?: "madinah"
                     val prayerName = call.argument<String>("prayerName") ?: "صلاة الفرض"

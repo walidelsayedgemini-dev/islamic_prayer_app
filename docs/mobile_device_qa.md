@@ -37,3 +37,18 @@ This checklist is for physical Android and iOS devices. The Linux sandbox cannot
 ## Current validation boundary
 
 The sandbox has no Android SDK/emulator and no macOS/Xcode environment. Unit/widget tests and Linux web/build checks are not substitutes for real Android/iOS permission, sensor, notification, widget, audio, or accessibility testing. Keep device rows unchecked until a human completes them.
+
+
+## Store-release preparation
+
+- The current Android `applicationId` and iOS bundle identifier are intentionally unchanged. Confirm that they match the app records in Google Play Console and App Store Connect before changing either identifier; a new identifier can create a different app rather than an update.
+- The default CI APK is signed with the Android debug key for build validation only. It is explicitly not a Play Store upload. A Play Store AAB is built only when all four protected repository secrets are configured: `FIRDAWS_ANDROID_KEYSTORE_BASE64`, `FIRDAWS_ANDROID_STORE_PASSWORD`, `FIRDAWS_ANDROID_KEY_ALIAS`, and `FIRDAWS_ANDROID_KEY_PASSWORD`. The keystore is decoded only into the runner's temporary directory; never commit it or its passwords.
+- Verify the owner-controlled upload key certificate and alias locally before adding secrets. After the gated AAB build succeeds, inspect the AAB signature and install/update the signed build on a test device before using Play Console.
+- The iOS simulator and device Release `--no-codesign` builds validate compilation only. A distributable archive still requires the owner's Apple Developer team, signing certificate, provisioning profile, and verified App Group/widget entitlements.
+
+## Timezone and offline-data checks added to the app
+
+- Automatic GPS may use the phone's IANA timezone when the location source provides none. Settings labels this as device-derived, not coordinate-derived. Confirm the phone's automatic timezone setting before relying on it for a city near a timezone boundary; a missing zone continues to show a warning.
+- Cross-check dates immediately before and after DST changes in at least one DST-observing city and one city without DST. Confirm tomorrow's prayer calculations, native alarm timestamps, and widget labels use the selected location's civil date.
+- On upgrade from an existing install, verify a previously saved offline book or story appears after the migration. Confirm that an interrupted write keeps the older valid copy, corrupt files are not shown as downloaded, removal frees storage, and the byte quota prevents a save without deleting another selection.
+- The app's offline catalog is already bundled. The separate “save” action stores a durable local copy for its download status/workflow; it is not a cloud download or a guarantee that content is fetched from the internet.

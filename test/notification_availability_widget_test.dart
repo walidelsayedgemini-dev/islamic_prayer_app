@@ -64,4 +64,19 @@ void main() {
       },
     );
   }
+
+  testWidgets('location settings explain external geolocation requests',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(wrapQuietApp(const SettingsScreen()));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.ensureVisible(find.text('تحديد الموقع تلقائياً'));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.textContaining('ipwho.is أو ipapi.co'), findsOneWidget);
+    expect(find.text('حفظ مدينة للسفر'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

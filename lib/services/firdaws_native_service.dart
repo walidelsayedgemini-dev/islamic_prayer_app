@@ -27,6 +27,18 @@ class FirdawsNativeService {
 
   bool get isIOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
+  Future<String?> getDeviceTimeZoneId() async {
+    if (!isAndroid && !isIOS) return null;
+    try {
+      final id = await _channel.invokeMethod<String>('getDeviceTimeZoneId');
+      final trimmed = id?.trim();
+      return trimmed == null || trimmed.isEmpty ? null : trimmed;
+    } catch (error) {
+      debugPrint('Native getDeviceTimeZoneId error: $error');
+      return null;
+    }
+  }
+
   Future<void> initialize() async {
     if (_initialized || !isAndroid) return;
     _initialized = true;

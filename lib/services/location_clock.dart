@@ -113,6 +113,37 @@ class LocationClock {
   /// Current time as seen at the location.
   static DateTime now() => toZone(DateTime.now());
 
+  /// Adds civil calendar days in the selected location's IANA zone.
+  /// A fixed 24-hour duration can land on the wrong wall-clock date across DST.
+  static DateTime addCalendarDays(DateTime date, int days) {
+    final zone = _zone;
+    if (zone == null) {
+      return DateTime(
+        date.year,
+        date.month,
+        date.day + days,
+        date.hour,
+        date.minute,
+        date.second,
+        date.millisecond,
+        date.microsecond,
+      );
+    }
+    return tz.TZDateTime(
+      zone,
+      date.year,
+      date.month,
+      date.day + days,
+      date.hour,
+      date.minute,
+      date.second,
+      date.millisecond,
+      date.microsecond,
+    );
+  }
+
+  static DateTime nextCalendarDay(DateTime date) => addCalendarDays(date, 1);
+
   /// Same instant, with wall-clock fields (hour, minute, day) in the location's
   /// zone. Returns the input unchanged if no zone is set.
   static DateTime toZone(DateTime time) {

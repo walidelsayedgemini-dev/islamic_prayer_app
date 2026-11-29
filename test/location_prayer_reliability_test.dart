@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:adhan/adhan.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:islamic_prayer_app/providers/settings_provider.dart';
 import 'package:islamic_prayer_app/services/location_service.dart';
+import 'package:islamic_prayer_app/services/location_clock.dart';
 import 'package:islamic_prayer_app/services/notification_capabilities.dart';
 import 'package:islamic_prayer_app/services/prayer_reliability_labels.dart';
 
@@ -59,6 +61,8 @@ void main() {
       expect(prefs.getDouble('lng'), 39.8262);
       expect(prefs.getBool('auto_loc'), isFalse);
       expect(prefs.getBool('location_confirmed'), isTrue);
+      expect(prefs.getString('tz_id'), 'Asia/Riyadh');
+      expect(prefs.getString('tz_source'), 'preset');
 
       final restored = SettingsProvider(
         locationDetector: () async => const DetectedLocationResult(
@@ -77,6 +81,8 @@ void main() {
       expect(restored.isAutoLocation, isFalse);
       expect(restored.hasConfirmedLocation, isTrue);
       expect(restored.locationSourceLabel, 'اختيار يدوي من قائمة المدن');
+      expect(restored.timeZoneId, 'Asia/Riyadh');
+      expect(restored.timeZoneSourceLabel, 'المدينة المختارة');
     });
 
     test('default coordinates are not presented as a confirmed location',
@@ -97,6 +103,78 @@ void main() {
       expect(settings.canSchedulePrayerAlerts, isFalse);
       expect(settings.locationSourceLabel, 'إحداثيات مؤقتة غير مؤكدة');
       expect(settings.cityName, 'لم تُحدّد مدينة بعد');
+    });
+
+    test('GPS uses a validated device IANA zone only as a labeled fallback',
+        () async {
+      const channel = MethodChannel('com.islamic.app/firdaws_native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final previousTarget = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'getDeviceTimeZoneId') return 'America/New_York';
+        return true;
+      });
+
+      try {
+        SharedPreferences.setMockInitialValues({'auto_loc': false});
+        final settings = SettingsProvider(
+          locationDetector: () async => const DetectedLocationResult(
+            succeeded: true,
+            latitude: 40.7128,
+            longitude: -74.0060,
+            cityArabic: 'نيويورك',
+            countryArabic: 'أمريكا',
+            displayName: 'نيويورك، أمريكا',
+            sourceLabel: 'GPS الدقيق',
+          ),
+        );
+        await settings.init();
+        final result = await settings.refreshCurrentLocation();
+        final prefs = await SharedPreferences.getInstance();
+
+        expect(result.succeeded, isTrue);
+        expect(settings.timeZoneId, 'America/New_York');
+        expect(
+          settings.timeZoneSourceLabel,
+          'إعدادات المنطقة الزمنية في الجهاز',
+        );
+        expect(settings.lastLocationStatus,
+            contains('المنطقة الزمنية من إعداد الجهاز'));
+        expect(prefs.getString('tz_source'), 'device');
+        settings.dispose();
+      } finally {
+        messenger.setMockMethodCallHandler(channel, null);
+        debugDefaultTargetPlatformOverride = previousTarget;
+        LocationClock.setZoneId(null);
+      }
+    });
+
+    test('automatic location rejects coordinates outside WGS84 bounds',
+        () async {
+      SharedPreferences.setMockInitialValues({'auto_loc': false});
+      final settings = SettingsProvider(
+        locationDetector: () async => const DetectedLocationResult(
+          succeeded: true,
+          latitude: 91,
+          longitude: 0,
+          cityArabic: 'موقع غير صالح',
+          countryArabic: '',
+          displayName: 'موقع غير صالح',
+          sourceLabel: 'GPS الدقيق',
+        ),
+      );
+      await settings.init();
+
+      final result = await settings.refreshCurrentLocation();
+
+      expect(result.succeeded, isFalse);
+      expect(settings.hasConfirmedLocation, isFalse);
+      expect(settings.canSchedulePrayerAlerts, isFalse);
+      expect(settings.lastLocationError, contains('الإحداثيات المستلمة'));
+      settings.dispose();
+      LocationClock.setZoneId(null);
     });
   });
 

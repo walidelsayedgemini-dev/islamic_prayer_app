@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:islamic_prayer_app/models/prayer_model.dart';
 import 'package:islamic_prayer_app/services/notification_service.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -88,6 +89,7 @@ void main() {
         longitude: 31.2357,
         method: CalculationMethod.umm_al_qura,
         madhab: Madhab.shafi,
+        locationTimeZoneId: 'America/New_York',
       );
 
       final scheduleCalls = nativeCalls
@@ -96,6 +98,7 @@ void main() {
       expect(scheduleCalls, hasLength(1));
       final arguments = scheduleCalls.single.arguments as Map<Object?, Object?>;
       expect(arguments['alarms'], isNotEmpty);
+      expect(tz.local.name, 'America/New_York');
     }),
   );
 }

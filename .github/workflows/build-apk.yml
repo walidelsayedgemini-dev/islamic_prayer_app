@@ -62,16 +62,65 @@ jobs:
           profile: pixel_2
           script: flutter test integration_test/performance_smoke_test.dart -d emulator-5554
 
+      - name: Prepare optional Android store signing
+        id: android_signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.FIRDAWS_ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.FIRDAWS_ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.FIRDAWS_ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.FIRDAWS_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          configured=0
+          for value in "$ANDROID_KEYSTORE_BASE64" "$ANDROID_STORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD"; do
+            if [ -n "$value" ]; then configured=$((configured + 1)); fi
+          done
+          if [ "$configured" -eq 0 ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "No Play upload key configured; only the clearly-labeled CI validation APK will be built."
+            exit 0
+          fi
+          if [ "$configured" -ne 4 ]; then
+            echo "Android store signing secrets are incomplete; refusing a partial signing configuration." >&2
+            exit 1
+          fi
+          keystore_path="$RUNNER_TEMP/firdaws-upload-key.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          test -s "$keystore_path"
+          chmod 600 "$keystore_path"
+          echo "keystore_path=$keystore_path" >> "$GITHUB_OUTPUT"
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
       - name: Build Android release APK
         run: flutter build apk --release
 
-      - name: Upload Release APK Artifact
+      - name: Upload CI validation APK (debug-key signed; not for store upload)
         uses: actions/upload-artifact@v4
         with:
-          name: islamic-prayer-app-release-apk
+          name: firdaws-ci-validation-apk-debug-signed-not-for-store
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Build signed Android Play Store App Bundle
+        if: steps.android_signing.outputs.available == 'true'
+        env:
+          FIRDAWS_STORE_RELEASE: 'true'
+          FIRDAWS_ANDROID_KEYSTORE_PATH: ${{ steps.android_signing.outputs.keystore_path }}
+          FIRDAWS_ANDROID_STORE_PASSWORD: ${{ secrets.FIRDAWS_ANDROID_STORE_PASSWORD }}
+          FIRDAWS_ANDROID_KEY_ALIAS: ${{ secrets.FIRDAWS_ANDROID_KEY_ALIAS }}
+          FIRDAWS_ANDROID_KEY_PASSWORD: ${{ secrets.FIRDAWS_ANDROID_KEY_PASSWORD }}
+        run: flutter build appbundle --release
+
+      - name: Upload signed Play Store App Bundle
+        if: steps.android_signing.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firdaws-signed-play-store-aab
+          path: build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
 
   ios_simulator:
     name: iOS Simulator — unsigned build
@@ -94,6 +143,9 @@ jobs:
 
       - name: Build iOS Simulator app without code signing
         run: flutter build ios --simulator --no-codesign
+
+      - name: Build iOS device Release configuration without code signing
+        run: flutter build ios --release --no-codesign
 
   web_validation:
     name: Secondary — web/offline shell validation

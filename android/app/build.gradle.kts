@@ -4,6 +4,30 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val storeReleaseRequested =
+    providers.gradleProperty("firdawsStoreRelease").orNull == "true" ||
+        System.getenv("FIRDAWS_STORE_RELEASE") == "true"
+val storeKeystorePath = System.getenv("FIRDAWS_ANDROID_KEYSTORE_PATH")
+val storeKeystorePassword = System.getenv("FIRDAWS_ANDROID_STORE_PASSWORD")
+val storeKeyAlias = System.getenv("FIRDAWS_ANDROID_KEY_ALIAS")
+val storeKeyPassword = System.getenv("FIRDAWS_ANDROID_KEY_PASSWORD")
+if (storeReleaseRequested) {
+    val missing = listOf(
+        "FIRDAWS_ANDROID_KEYSTORE_PATH" to storeKeystorePath,
+        "FIRDAWS_ANDROID_STORE_PASSWORD" to storeKeystorePassword,
+        "FIRDAWS_ANDROID_KEY_ALIAS" to storeKeyAlias,
+        "FIRDAWS_ANDROID_KEY_PASSWORD" to storeKeyPassword,
+    ).filter { it.second.isNullOrBlank() }.map { it.first }
+    if (missing.isNotEmpty()) {
+        throw GradleException(
+            "Store signing requested but missing: ${missing.joinToString()}",
+        )
+    }
+    if (!file(storeKeystorePath!!).isFile) {
+        throw GradleException("Configured Android keystore file does not exist.")
+    }
+}
+
 android {
     namespace = "com.islamic.app.islamic_prayer_app"
     compileSdk = flutter.compileSdkVersion
@@ -31,11 +55,27 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (storeReleaseRequested) {
+            create("firdawsStoreRelease") {
+                storeFile = file(storeKeystorePath!!)
+                storePassword = storeKeystorePassword!!
+                keyAlias = storeKeyAlias!!
+                keyPassword = storeKeyPassword!!
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Default CI artifact remains debug-key signed and explicitly is not
+            // a store release. Store mode fails closed unless protected secrets
+            // provide a real upload key and alias.
+            signingConfig = if (storeReleaseRequested) {
+                signingConfigs.getByName("firdawsStoreRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

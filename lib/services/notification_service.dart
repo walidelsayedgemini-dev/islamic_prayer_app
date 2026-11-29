@@ -6,6 +6,7 @@ import '../models/islamic_audio_data.dart';
 import '../models/prayer_alarm_preference.dart';
 import '../models/prayer_model.dart';
 import 'firdaws_native_service.dart';
+import 'location_clock.dart';
 
 enum ReminderNotificationAvailability {
   available,
@@ -49,6 +50,7 @@ class NotificationService {
 
   bool _isInitialized = false;
   bool _tzConfigured = false;
+  Future<void> _prayerScheduleQueue = Future<void>.value();
   static const String salawatNotificationPayload = 'firdaws:salawat';
   static const String khatmaReminderPayload = 'firdaws:quran_khatma';
   static const int khatmaReminderNotificationId = 5000;
@@ -97,10 +99,23 @@ class NotificationService {
   static const int iosSalawatNotificationLimit = 40;
 
   /// ضبط المنطقة الزمنية المحلية لحزمة timezone بدقة حتى لا تُجدول التنبيهات بتوقيت UTC الخاطئ
-  void configureLocalTimezone({int? overrideOffsetMillis}) {
+  void configureLocalTimezone({
+    int? overrideOffsetMillis,
+    String? locationTimeZoneId,
+  }) {
     if (!_tzConfigured) {
       tz.initializeTimeZones();
       _tzConfigured = true;
+    }
+
+    if (locationTimeZoneId != null && locationTimeZoneId.trim().isNotEmpty) {
+      try {
+        tz.setLocalLocation(tz.getLocation(locationTimeZoneId.trim()));
+        return;
+      } catch (_) {
+        // An invalid saved identifier falls through to the documented device
+        // offset fallback instead of preventing notifications from scheduling.
+      }
     }
 
     final targetMillis =
@@ -269,9 +284,46 @@ class NotificationService {
     dynamic method,
     dynamic madhab,
     Map<String, int>? offsets,
+    String? locationTimeZoneId,
+  }) {
+    final queued = _prayerScheduleQueue.then(
+      (_) => _scheduleDailyPrayers(
+        prayers: prayers,
+        voiceResource: voiceResource,
+        hasConfirmedLocation: hasConfirmedLocation,
+        preAdhanReminder: preAdhanReminder,
+        preAdhanReminderMinutes: preAdhanReminderMinutes,
+        alarmPreferences: alarmPreferences == null
+            ? null
+            : Map<String, PrayerAlarmPreference>.from(alarmPreferences),
+        latitude: latitude,
+        longitude: longitude,
+        method: method,
+        madhab: madhab,
+        offsets: offsets == null ? null : Map<String, int>.from(offsets),
+        locationTimeZoneId: locationTimeZoneId,
+      ),
+    );
+    _prayerScheduleQueue = queued.catchError((Object _) {});
+    return queued;
+  }
+
+  Future<void> _scheduleDailyPrayers({
+    required AdvancedPrayerTimes prayers,
+    required String voiceResource,
+    required bool hasConfirmedLocation,
+    bool preAdhanReminder = true,
+    int preAdhanReminderMinutes = 15,
+    Map<String, PrayerAlarmPreference>? alarmPreferences,
+    double? latitude,
+    double? longitude,
+    dynamic method,
+    dynamic madhab,
+    Map<String, int>? offsets,
+    String? locationTimeZoneId,
   }) async {
     try {
-      configureLocalTimezone();
+      configureLocalTimezone(locationTimeZoneId: locationTimeZoneId);
       if (!kIsWeb) {
         try {
           // Do not erase unrelated reminders (including this feature's IDs).
@@ -375,7 +427,7 @@ class NotificationService {
           method != null &&
           madhab != null) {
         final tomorrowPrayers = AdvancedPrayerTimes.calculateForDate(
-          date: now.add(const Duration(days: 1)),
+          date: LocationClock.nextCalendarDay(LocationClock.now()),
           latitude: latitude,
           longitude: longitude,
           method: method,

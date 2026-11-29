@@ -32,6 +32,20 @@ void main() {
       reason: 'Warm-cache search must preserve result identity and ordering.',
     );
 
+    await tester.enterText(
+      find.byKey(const ValueKey('unified-search-field')),
+      query,
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey(cold.first.stableKey)), findsOneWidget);
+    await tester.tap(find.byTooltip('مسح البحث'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('unified-search-idle')),
+      findsOneWidget,
+    );
+
     // Measurement is emitted for CI artifacts/logs; absolute limits are not
     // asserted because emulator host speed varies substantially.
     // ignore: avoid_print

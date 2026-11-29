@@ -47,6 +47,14 @@ class DetectedLocationResult {
 }
 
 class LocationService {
+  static bool areValidCoordinates(double latitude, double longitude) =>
+      latitude.isFinite &&
+      longitude.isFinite &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      longitude >= -180 &&
+      longitude <= 180;
+
   static const List<CityPreset> presetCities = [
     CityPreset(
         name: "مكة المكرمة، السعودية", latitude: 21.4225, longitude: 39.8262),
@@ -363,8 +371,7 @@ class LocationService {
   }
 
   /// True when [text] has no Latin letters (so it is safe to show in the Arabic UI).
-  static bool isArabicText(String text) =>
-      !RegExp(r'[A-Za-z]').hasMatch(text);
+  static bool isArabicText(String text) => !RegExp(r'[A-Za-z]').hasMatch(text);
 
   /// تحويل الإحداثيات إلى المدينة والبلد باللغة العربية عبر BigDataCloud
   static Future<({String city, String country, String display})?>

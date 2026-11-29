@@ -1,6 +1,7 @@
 import 'package:adhan/adhan.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:timezone/timezone.dart' as tz;
 import 'package:islamic_prayer_app/services/location_service.dart';
 import 'package:islamic_prayer_app/models/prayer_model.dart';
 import 'package:islamic_prayer_app/services/location_clock.dart';
@@ -35,6 +36,32 @@ void main() {
     expect(LocationClock.zoneIdForPresetName('القاهرة، مصر'), 'Africa/Cairo');
     expect(LocationClock.zoneIdForPresetName('نيويورك، أمريكا'),
         'America/New_York');
+  });
+
+  test('next civil day spans 23 hours at the spring DST transition', () {
+    LocationClock.setZoneId('America/New_York');
+    final zone = tz.getLocation('America/New_York');
+    final start = tz.TZDateTime(zone, 2026, 3, 7, 12);
+    final next = LocationClock.nextCalendarDay(start);
+
+    expect(next.year, 2026);
+    expect(next.month, 3);
+    expect(next.day, 8);
+    expect(next.hour, 12);
+    expect(next.difference(start), const Duration(hours: 23));
+  });
+
+  test('next civil day spans 25 hours at the autumn DST transition', () {
+    LocationClock.setZoneId('America/New_York');
+    final zone = tz.getLocation('America/New_York');
+    final start = tz.TZDateTime(zone, 2026, 10, 31, 12);
+    final next = LocationClock.nextCalendarDay(start);
+
+    expect(next.year, 2026);
+    expect(next.month, 11);
+    expect(next.day, 1);
+    expect(next.hour, 12);
+    expect(next.difference(start), const Duration(hours: 25));
   });
 
   test('time is formatted in Arabic with ص / م in the location zone', () async {

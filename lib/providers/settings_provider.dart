@@ -141,14 +141,26 @@ class SettingsProvider extends ChangeNotifier {
   /// device-clock fallback, which may not match local city time.
   String? get timeZoneId => _timeZoneId;
   String? _timeZoneId;
+  String get timeZoneSourceLabel => switch (_timeZoneSource) {
+        'device' => 'إعدادات المنطقة الزمنية في الجهاز',
+        'preset' => 'المدينة المختارة',
+        'saved' => 'المدينة المحفوظة',
+        'location' => 'بيانات الموقع',
+        _ => 'غير موثقة',
+      };
+  String _timeZoneSource = 'missing';
 
-  void _setTimeZone(String? id) {
+  void _setTimeZone(String? id, {String source = 'location'}) {
     LocationClock.setZoneId(id);
     _timeZoneId = LocationClock.zoneId;
     if (_timeZoneId == null) {
+      _timeZoneSource = 'missing';
       _prefs?.remove('tz_id');
+      _prefs?.remove('tz_source');
     } else {
+      _timeZoneSource = source;
       _prefs?.setString('tz_id', _timeZoneId!);
+      _prefs?.setString('tz_source', _timeZoneSource);
     }
   }
 
@@ -295,8 +307,11 @@ class SettingsProvider extends ChangeNotifier {
     _latitude = savedLatitude ?? 24.7136;
     _longitude = savedLongitude ?? 46.6753;
     _timeZoneId = _prefs!.getString('tz_id');
+    _timeZoneSource = _prefs!.getString('tz_source') ??
+        (_timeZoneId == null ? 'missing' : 'location');
     LocationClock.setZoneId(_timeZoneId);
     _timeZoneId = LocationClock.zoneId;
+    if (_timeZoneId == null) _timeZoneSource = 'missing';
     final savedCity = _prefs!.getString('city_name');
     final hasSavedLocation = savedLatitude != null &&
         savedLongitude != null &&
@@ -655,15 +670,50 @@ class SettingsProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final result = await _locationDetector().timeout(
+      var result = await _locationDetector().timeout(
         const Duration(seconds: 25),
       );
       if (requestGeneration != _locationRequestGeneration) {
         return _supersededLocationResult();
       }
+      final coordinatesValid = result.latitude != null &&
+          result.longitude != null &&
+          LocationService.areValidCoordinates(
+            result.latitude!,
+            result.longitude!,
+          );
+      if (result.succeeded && !coordinatesValid) {
+        result = DetectedLocationResult(
+          succeeded: false,
+          cityArabic: result.cityArabic,
+          countryArabic: result.countryArabic,
+          displayName: result.displayName,
+          sourceLabel: result.sourceLabel,
+          errorMessage: 'الإحداثيات المستلمة خارج نطاق الموقع الجغرافي الصحيح.',
+        );
+      }
       if (result.succeeded &&
           result.latitude != null &&
-          result.longitude != null) {
+          result.longitude != null &&
+          LocationService.areValidCoordinates(
+            result.latitude!,
+            result.longitude!,
+          )) {
+        var detectedZoneId = result.timeZoneId;
+        var detectedZoneSource = 'location';
+        if (!LocationClock.isValidZoneId(detectedZoneId) &&
+            result.sourceLabel.toLowerCase().contains('gps')) {
+          detectedZoneId = await FirdawsNativeService().getDeviceTimeZoneId();
+          if (LocationClock.isValidZoneId(detectedZoneId)) {
+            detectedZoneSource = 'device';
+          }
+        }
+        if (requestGeneration != _locationRequestGeneration) {
+          return _supersededLocationResult();
+        }
+        if (!LocationClock.isValidZoneId(detectedZoneId)) {
+          detectedZoneId = null;
+        }
         _persistCurrentOffsetProfile();
         _latitude = result.latitude!;
         _longitude = result.longitude!;
@@ -672,11 +722,13 @@ class SettingsProvider extends ChangeNotifier {
         _cityName = result.displayName;
         // A zone is accepted only when the detector explicitly reports it.
         // Proximity to a preset city is not enough evidence to infer a GPS zone.
-        _setTimeZone(result.timeZoneId);
+        _setTimeZone(detectedZoneId, source: detectedZoneSource);
         _isAutoLocation = true;
         _locationSourceLabel = result.sourceLabel;
         _hasConfirmedLocation = true;
-        _lastLocationStatus = 'تم التحديث عبر ${result.sourceLabel}';
+        _lastLocationStatus = detectedZoneSource == 'device'
+            ? 'تم التحديث عبر ${result.sourceLabel}؛ المنطقة الزمنية من إعداد الجهاز'
+            : 'تم التحديث عبر ${result.sourceLabel}';
         _lastLocationError = null;
         _prefs?.setDouble('lat', _latitude);
         _prefs?.setDouble('lng', _longitude);
@@ -689,7 +741,10 @@ class SettingsProvider extends ChangeNotifier {
         _rescheduleNotifications();
         return result;
       } else {
-        _lastLocationError = result.errorMessage;
+        _lastLocationError = result.errorMessage ??
+            (result.succeeded
+                ? 'الإحداثيات المستلمة خارج نطاق الموقع الجغرافي الصحيح.'
+                : null);
         _lastLocationStatus = 'تعذر الكشف التلقائي';
         _isDetectingLocation = false;
         notifyListeners();
@@ -973,6 +1028,15 @@ class SettingsProvider extends ChangeNotifier {
       }
     }
     if (location == null) return false;
+    if (!LocationService.areValidCoordinates(
+      location.latitude,
+      location.longitude,
+    )) {
+      _lastLocationError = 'إحداثيات المدينة المحفوظة غير صالحة.';
+      _lastLocationStatus = 'تعذر تفعيل المدينة المحفوظة';
+      notifyListeners();
+      return false;
+    }
 
     // Invalidate an in-flight GPS/IP lookup before changing the single active
     // location, so its late result cannot overwrite the travel destination.
@@ -984,7 +1048,7 @@ class SettingsProvider extends ChangeNotifier {
     _activateOffsetProfile(_latitude, _longitude);
     _persistCurrentOffsetProfile();
     _cityName = location.name;
-    _setTimeZone(location.timeZoneId);
+    _setTimeZone(location.timeZoneId, source: 'saved');
     _isAutoLocation = false;
     _locationSourceLabel = 'مدينة محفوظة للسفر';
     _hasConfirmedLocation = true;
@@ -1014,6 +1078,12 @@ class SettingsProvider extends ChangeNotifier {
   }
 
   void setManualLocation(double lat, double lng, String name) {
+    if (!LocationService.areValidCoordinates(lat, lng)) {
+      _lastLocationError = 'إحداثيات المدينة المختارة غير صالحة.';
+      _lastLocationStatus = 'تعذر اختيار المدينة';
+      notifyListeners();
+      return;
+    }
     // Manual selection always wins over an older GPS/IP request still in flight.
     _locationRequestGeneration++;
     _isDetectingLocation = false;
@@ -1023,7 +1093,10 @@ class SettingsProvider extends ChangeNotifier {
     _activateOffsetProfile(lat, lng);
     _persistCurrentOffsetProfile();
     _cityName = name;
-    _setTimeZone(LocationClock.zoneIdForPresetName(name));
+    _setTimeZone(
+      LocationClock.zoneIdForPresetName(name),
+      source: 'preset',
+    );
     _isAutoLocation = false;
     _locationSourceLabel = 'اختيار يدوي من قائمة المدن';
     _hasConfirmedLocation = true;
@@ -1076,6 +1149,7 @@ class SettingsProvider extends ChangeNotifier {
       method: _calculationMethod,
       madhab: _madhab,
       offsets: _offsets,
+      locationTimeZoneId: LocationClock.zoneId,
     );
 
     final now = DateTime.now();
@@ -1085,7 +1159,7 @@ class SettingsProvider extends ChangeNotifier {
       final dayTimes = dayOffset == 0
           ? prayers.prayerTimes
           : AdvancedPrayerTimes.calculateForDate(
-              date: todayAtLocation.add(Duration(days: dayOffset)),
+              date: LocationClock.addCalendarDays(todayAtLocation, dayOffset),
               latitude: _latitude,
               longitude: _longitude,
               method: _calculationMethod,

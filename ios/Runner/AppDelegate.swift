@@ -23,11 +23,14 @@ import WidgetKit
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     channel.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "updatePrayerWidget" else {
+      switch call.method {
+      case "getDeviceTimeZoneId":
+        result(TimeZone.current.identifier)
+      case "updatePrayerWidget":
+        self?.storePrayerWidgetPayload(call.arguments, result: result)
+      default:
         result(FlutterMethodNotImplemented)
-        return
       }
-      self?.storePrayerWidgetPayload(call.arguments, result: result)
     }
   }
 

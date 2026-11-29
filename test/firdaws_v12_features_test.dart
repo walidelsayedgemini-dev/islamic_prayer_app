@@ -31,6 +31,7 @@ import 'package:islamic_prayer_app/screens/qibla_screen.dart';
 import 'package:islamic_prayer_app/screens/tasbih_screen.dart';
 import 'package:islamic_prayer_app/services/bluetooth_challenge_service.dart';
 import 'package:islamic_prayer_app/services/offline_content_download_service.dart';
+import 'package:islamic_prayer_app/services/offline_content_storage_io.dart';
 import 'package:islamic_prayer_app/theme/islamic_theme.dart';
 
 Widget _wrapApp(Widget child) {
@@ -198,18 +199,29 @@ void main() {
       isTrue,
     );
 
-    // Offline download toggle roundtrip
-    final dl = OfflineContentDownloadService.instance;
-    await dl.init();
-    final book = IslamicBooksCatalog.allBooks.first;
-    final ok = await dl.downloadContent(
-      id: book.id,
-      offlineBundleJson: book.toOfflineJson(),
+    // Offline download roundtrip on a temporary app-support file store.
+    final offlineDirectory =
+        await Directory.systemTemp.createTemp('firdaws-feature-offline-');
+    final dl = OfflineContentDownloadService.forTesting(
+      storage: FileOfflineContentStorage(rootDirectory: offlineDirectory),
+      preferencesProvider: SharedPreferences.getInstance,
     );
-    expect(ok, isTrue);
-    expect(dl.isDownloaded(book.id), isTrue);
-    await dl.removeDownload(book.id);
-    expect(dl.isDownloaded(book.id), isFalse);
+    try {
+      await dl.init();
+      final book = IslamicBooksCatalog.allBooks.first;
+      final ok = await dl.downloadContent(
+        id: book.id,
+        offlineBundleJson: book.toOfflineJson(),
+      );
+      expect(ok, isTrue);
+      expect(dl.isDownloaded(book.id), isTrue);
+      expect(await dl.readOfflineBundle(book.id), isNotNull);
+      await dl.removeDownload(book.id);
+      expect(dl.isDownloaded(book.id), isFalse);
+    } finally {
+      dl.dispose();
+      await offlineDirectory.delete(recursive: true);
+    }
   });
 
   test(
