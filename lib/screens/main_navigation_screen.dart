@@ -10,6 +10,7 @@ import 'help_me_screen.dart';
 import 'settings_screen.dart';
 import 'quran_azkar_sheet.dart';
 import 'islamic_books_sheet.dart';
+import 'unified_search_screen.dart';
 import 'islamic_stories_screen.dart';
 import 'sahih_hadith_screen.dart';
 import 'about_me_screen.dart';
@@ -538,6 +539,19 @@ class FirdawsLibraryPage extends StatelessWidget {
               ),
               icon: const Icon(Icons.menu_book_outlined),
               label: const Text('ابدأ بالمصحف'),
+            ),
+          ),
+          const SizedBox(height: 18),
+          ParadiseSection(
+            title: 'بحث موحّد في المكتبة',
+            child: _LibraryDoor(
+              data: _LibraryDoorData(
+                icon: Icons.search_rounded,
+                title: 'ابحث في القرآن والأذكار والحديث والقصص والكتب',
+                subtitle:
+                    'بحث محلي فوري في النصوص والمراجع المتاحة على الجهاز.',
+                onTap: () => open(const UnifiedSearchScreen()),
+              ),
             ),
           ),
           const SizedBox(height: 27),

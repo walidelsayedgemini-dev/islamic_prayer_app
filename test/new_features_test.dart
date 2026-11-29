@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:islamic_prayer_app/screens/backup_screen.dart';
 import 'package:islamic_prayer_app/services/activity_stats_store.dart';
+import 'package:islamic_prayer_app/services/backup_service.dart';
 import 'package:islamic_prayer_app/services/quran_bookmarks_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -32,29 +32,38 @@ void main() {
     expect(loaded.single.surahName, 'الكهف');
   });
 
-  test('backup export then import restores every value type', () async {
+  test('backup export then confirmed restore preserves allowed value types', () async {
     SharedPreferences.setMockInitialValues({
-      'a': true,
-      'b': 7,
-      'c': 1.5,
-      'd': 'نص',
-      'e': <String>['x', 'y'],
+      'comfort_v1_high_contrast': true,
+      'firdaws_total_dhikr': 7,
+      'comfort_v1_text_scale': 1.5,
+      'theme': 'emerald_gold',
+      'firdaws_unlocked_titles': <String>['x', 'y'],
+      'private_or_unknown_key': 'not exported',
     });
-    final json = await BackupService.exportAll();
+    final json = await BackupService.exportBackup(
+      now: DateTime.utc(2026, 11, 25),
+    );
     SharedPreferences.setMockInitialValues({});
-    final restored = await BackupService.importAll(json);
+    final preview = await BackupService.inspectBackup(json);
+    final report = await BackupService.restorePreview(preview);
     final prefs = await SharedPreferences.getInstance();
-    expect(restored, 6); // 5 قيم + تاريخ آخر نسخة
-    expect(prefs.getBool('a'), true);
-    expect(prefs.getInt('b'), 7);
-    expect(prefs.getDouble('c'), 1.5);
-    expect(prefs.getString('d'), 'نص');
-    expect(prefs.getStringList('e'), ['x', 'y']);
+
+    expect(report.succeeded, isTrue);
+    expect(report.restoredCount, 5);
+    expect(prefs.getBool('comfort_v1_high_contrast'), true);
+    expect(prefs.getInt('firdaws_total_dhikr'), 7);
+    expect(prefs.getDouble('comfort_v1_text_scale'), 1.5);
+    expect(prefs.getString('theme'), 'emerald_gold');
+    expect(prefs.getStringList('firdaws_unlocked_titles'), ['x', 'y']);
+    expect(prefs.getString('private_or_unknown_key'), isNull);
   });
 
-  test('importing invalid text throws FormatException', () async {
-    expect(() => BackupService.importAll('{"hello":1}'),
-        throwsA(isA<FormatException>()));
+  test('inspecting invalid text throws FormatException', () async {
+    await expectLater(
+      BackupService.inspectBackup('{"hello":1}'),
+      throwsA(isA<FormatException>()),
+    );
   });
 }
 

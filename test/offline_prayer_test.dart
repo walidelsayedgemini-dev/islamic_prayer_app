@@ -8,7 +8,9 @@ import 'package:islamic_prayer_app/services/location_clock.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('saved location and zone survive failed offline detection', () async {
+  test(
+      'saved location survives offline detection without trusting an undocumented legacy zone',
+      () async {
     SharedPreferences.setMockInitialValues({
       'auto_loc': true,
       'lat': 30.0444,
@@ -24,7 +26,10 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(settings.hasConfirmedLocation, isTrue);
     expect(settings.cityName, 'القاهرة، مصر');
-    expect(settings.timeZoneId, 'Africa/Cairo');
+    expect(settings.timeZoneId, isNull);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('tz_id'), isNull);
+    expect(prefs.getString('tz_id_unverified_legacy_backup'), 'Africa/Cairo');
     expect(settings.isDetectingLocation, isFalse);
     final today = AdvancedPrayerTimes.calculateForDate(
       date: DateTime(2026, 11, 23),

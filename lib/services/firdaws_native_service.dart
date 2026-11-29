@@ -25,6 +25,8 @@ class FirdawsNativeService {
   bool get isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  bool get isIOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
   Future<void> initialize() async {
     if (_initialized || !isAndroid) return;
     _initialized = true;
@@ -116,19 +118,51 @@ class FirdawsNativeService {
     required int prayerTimeMillis,
     required String prayerTimeLabel,
     required List<Map<String, dynamic>> prayers,
+    bool showCityName = false,
   }) async {
-    if (!isAndroid) return;
+    if (!isAndroid && !isIOS) return;
     try {
-      await _channel.invokeMethod('updatePrayerWidget', {
-        'cityName': cityName,
-        'prayerName': prayerName,
-        'prayerTimeMillis': prayerTimeMillis,
-        'prayerTimeLabel': prayerTimeLabel,
-        'prayers': prayers,
-      });
+      final payload = isIOS
+          ? buildIOSWidgetPayload(
+              cityName: cityName,
+              prayerName: prayerName,
+              prayerTimeMillis: prayerTimeMillis,
+              prayerTimeLabel: prayerTimeLabel,
+              showCityName: showCityName,
+            )
+          : <String, Object>{
+              'cityName': cityName,
+              'prayerName': prayerName,
+              'prayerTimeMillis': prayerTimeMillis,
+              'prayerTimeLabel': prayerTimeLabel,
+              'prayers': prayers,
+            };
+      await _channel.invokeMethod('updatePrayerWidget', payload);
     } catch (error) {
       debugPrint('Native updatePrayerWidget error: $error');
     }
+  }
+
+  @visibleForTesting
+  static Map<String, Object> buildIOSWidgetPayload({
+    required String cityName,
+    required String prayerName,
+    required int prayerTimeMillis,
+    required String prayerTimeLabel,
+    bool showCityName = false,
+    int? updatedAtMillis,
+  }) {
+    final payload = <String, Object>{
+      'version': 1,
+      'prayerName': prayerName.trim(),
+      'prayerTimeMillis': prayerTimeMillis,
+      'prayerTimeLabel': prayerTimeLabel.trim(),
+      'updatedAtMillis':
+          updatedAtMillis ?? DateTime.now().millisecondsSinceEpoch,
+    };
+    final city = cityName.trim();
+    if (showCityName && city.isNotEmpty) payload['cityName'] = city;
+    return payload;
   }
 
   Future<bool> scheduleTestAdhan({

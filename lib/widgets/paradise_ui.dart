@@ -217,42 +217,52 @@ class ParadiseChip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final background = selected ? scheme.primary : scheme.surface;
     final foreground = selected ? scheme.onPrimary : scheme.onSurface;
-    return Material(
-      color: background,
-      shape: StadiumBorder(
-        side: BorderSide(
-          color: selected
-              ? const Color(0xFFD8C28C).withOpacity(.76)
-              : scheme.outlineVariant.withOpacity(.78),
-        ),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const StadiumBorder(),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, color: foreground, size: 18),
-                  const SizedBox(width: 7),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    softWrap: true,
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: foreground,
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w600,
-                          height: 1.25,
-                        ),
-                  ),
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      selected: selected,
+      label: label,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Material(
+          color: background,
+          shape: StadiumBorder(
+            side: BorderSide(
+              color: selected
+                  ? const Color(0xFFD8C28C).withOpacity(.76)
+                  : scheme.outlineVariant.withOpacity(.78),
+            ),
+          ),
+          child: InkWell(
+            onTap: onTap,
+            customBorder: const StadiumBorder(),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (icon != null) ...[
+                      Icon(icon, color: foreground, size: 18),
+                      const SizedBox(width: 7),
+                    ],
+                    Flexible(
+                      child: Text(
+                        label,
+                        softWrap: true,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                              color: foreground,
+                              fontWeight:
+                                  selected ? FontWeight.w700 : FontWeight.w600,
+                              height: 1.25,
+                            ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

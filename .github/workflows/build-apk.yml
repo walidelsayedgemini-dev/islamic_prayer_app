@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Mobile CI and Web Validation
 
 on:
   push:
@@ -8,10 +8,10 @@ on:
   workflow_dispatch:
 
 jobs:
-  build_apk:
-    name: Build Release APK
+  android:
+    name: Android — analyze, test, emulator smoke, release APK
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 50
 
     steps:
       - name: Checkout repository
@@ -20,21 +20,21 @@ jobs:
       - name: Set up Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
 
       - name: Losslessly optimize bundled images
         run: |
           sudo apt-get update
           sudo apt-get install -y libjpeg-turbo-progs
           python3 tool/optimize_images.py
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.9'
-          channel: 'stable'
-          cache: true
 
       - name: Accept Android SDK licenses and ensure SDK 36
         run: |
@@ -44,22 +44,25 @@ jobs:
             "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" || true
           fi
 
-      - name: Get Flutter dependencies
-        run: flutter pub get
+      - name: Get locked Flutter dependencies
+        run: flutter pub get --enforce-lockfile
 
       - name: Run Flutter analyzer
         run: flutter analyze
 
-      - name: Run Flutter tests
+      - name: Run Flutter unit and widget tests
         run: flutter test
 
-      - name: Build and validate offline web shell
-        run: |
-          flutter build web --release --base-href /islamic_prayer_app/
-          python3 tool/build_offline.py
-          test -s build/web/offline-worker.js
+      - name: Run Android Emulator smoke and performance probe
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          script: flutter test integration_test/performance_smoke_test.dart -d emulator-5554
 
-      - name: Build Android Release APK
+      - name: Build Android release APK
         run: flutter build apk --release
 
       - name: Upload Release APK Artifact
@@ -69,3 +72,56 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
+  ios_simulator:
+    name: iOS Simulator — unsigned build
+    runs-on: macos-latest
+    timeout-minutes: 50
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: Get locked Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build iOS Simulator app without code signing
+        run: flutter build ios --simulator --no-codesign
+
+  web_validation:
+    name: Secondary — web/offline shell validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: Losslessly optimize bundled images
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjpeg-turbo-progs
+          python3 tool/optimize_images.py
+
+      - name: Get locked Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build and validate offline web shell
+        run: |
+          flutter build web --release --base-href /islamic_prayer_app/
+          python3 tool/build_offline.py
+          test -s build/web/offline-worker.js

@@ -50,6 +50,8 @@ class NotificationService {
   bool _isInitialized = false;
   bool _tzConfigured = false;
   static const String salawatNotificationPayload = 'firdaws:salawat';
+  static const String khatmaReminderPayload = 'firdaws:quran_khatma';
+  static const int khatmaReminderNotificationId = 5000;
   static const int prayerNotificationIdStart = 1;
   static const int prayerNotificationIdCapacity = 10;
   static const int preAdhanNotificationIdOffset = 100;
@@ -74,12 +76,16 @@ class NotificationService {
   }
 
   void handleNotificationResponse(NotificationResponse response) {
-    if (response.payload != salawatNotificationPayload) return;
+    if (response.payload != salawatNotificationPayload &&
+        response.payload != khatmaReminderPayload) {
+      return;
+    }
     final handler = _navigationHandler;
+    final pageIndex = response.payload == salawatNotificationPayload ? 4 : 9;
     if (handler == null) {
-      _pendingNavigationPage = 4;
+      _pendingNavigationPage = pageIndex;
     } else {
-      handler(4);
+      handler(pageIndex);
     }
   }
 
@@ -214,6 +220,38 @@ class NotificationService {
       }
     } catch (error) {
       debugPrint('Reminder permission request failed: $error');
+    }
+    return false;
+  }
+
+  /// Requests notification permission for a gentle Quran reminder without
+  /// asking Android for exact-alarm access.
+  Future<bool> requestKhatmaReminderPermissions() async {
+    if (kIsWeb) return false;
+    await initialize();
+    try {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        final android = flutterLocalNotificationsPlugin
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>();
+        final granted = await android?.requestNotificationsPermission();
+        if (granted == true) return true;
+        return await checkReminderNotificationAvailability() ==
+            ReminderNotificationAvailability.available;
+      }
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        final ios = flutterLocalNotificationsPlugin
+            .resolvePlatformSpecificImplementation<
+                IOSFlutterLocalNotificationsPlugin>();
+        return await ios?.requestPermissions(
+              alert: true,
+              badge: false,
+              sound: false,
+            ) ??
+            false;
+      }
+    } catch (error) {
+      debugPrint('Khatma reminder permission request failed: $error');
     }
     return false;
   }
@@ -551,6 +589,147 @@ class NotificationService {
       debugPrint('Reminder permission check failed: $error');
     }
     return ReminderNotificationAvailability.unknown;
+  }
+
+  @visibleForTesting
+  static tz.TZDateTime nextKhatmaReminderOccurrence({
+    required tz.Location location,
+    required DateTime now,
+    required int hour,
+    required int minute,
+  }) {
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      throw RangeError('Invalid local reminder time.');
+    }
+    final zonedNow = tz.TZDateTime.from(now, location);
+    var next = tz.TZDateTime(
+      location,
+      zonedNow.year,
+      zonedNow.month,
+      zonedNow.day,
+      hour,
+      minute,
+    );
+    if (!next.isAfter(zonedNow)) {
+      next = tz.TZDateTime(
+        location,
+        zonedNow.year,
+        zonedNow.month,
+        zonedNow.day + 1,
+        hour,
+        minute,
+      );
+    }
+    return next;
+  }
+
+  Future<ReminderNotificationScheduleResult>
+      cancelKhatmaReminderNotification() async {
+    if (kIsWeb) {
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.unsupportedWeb,
+      );
+    }
+    try {
+      await flutterLocalNotificationsPlugin
+          .cancel(khatmaReminderNotificationId);
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.cancelled,
+      );
+    } catch (error) {
+      debugPrint('Khatma reminder cancellation failed: $error');
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.failed,
+      );
+    }
+  }
+
+  /// Schedules one repeating, silent, inexact daily reminder in local time.
+  /// This never requests or uses exact-alarm access.
+  Future<ReminderNotificationScheduleResult> scheduleKhatmaReminder({
+    required int hour,
+    required int minute,
+  }) async {
+    if (kIsWeb) {
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.unsupportedWeb,
+      );
+    }
+    if (defaultTargetPlatform != TargetPlatform.android &&
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.unsupportedPlatform,
+      );
+    }
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.failed,
+      );
+    }
+    if (!_isInitialized) await initialize();
+    if (!_isInitialized) {
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.notInitialized,
+      );
+    }
+    final availability = await checkReminderNotificationAvailability();
+    if (availability == ReminderNotificationAvailability.permissionDenied) {
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.permissionDenied,
+      );
+    }
+    if (availability != ReminderNotificationAvailability.available) {
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.failed,
+      );
+    }
+
+    await cancelKhatmaReminderNotification();
+    configureLocalTimezone();
+    final scheduledAt = nextKhatmaReminderOccurrence(
+      location: tz.local,
+      now: DateTime.now(),
+      hour: hour,
+      minute: minute,
+    );
+    try {
+      await flutterLocalNotificationsPlugin.zonedSchedule(
+        khatmaReminderNotificationId,
+        'وردك من القرآن',
+        'حان وقت متابعة خطة ختمتك. افتح المصحف بالقدر الذي يناسبك.',
+        scheduledAt,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'firdaws_quran_khatma',
+            'تذكير خطة الختمة',
+            channelDescription: 'تذكير يومي اختياري لمتابعة خطة ختمة القرآن',
+            importance: Importance.defaultImportance,
+            priority: Priority.defaultPriority,
+            playSound: false,
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: false,
+            presentSound: false,
+          ),
+        ),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+        matchDateTimeComponents: DateTimeComponents.time,
+        payload: khatmaReminderPayload,
+      );
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.scheduled,
+        count: 1,
+      );
+    } catch (error) {
+      debugPrint('Khatma reminder scheduling failed: $error');
+      await cancelKhatmaReminderNotification();
+      return const ReminderNotificationScheduleResult(
+        ReminderNotificationScheduleStatus.failed,
+      );
+    }
   }
 
   /// Cancels only the salawat reminder namespace (3000..3399).

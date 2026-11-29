@@ -1,100 +1,8 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/backup_service.dart';
 import '../widgets/calm_ui.dart';
-
-/// تصدير واستعادة كل بيانات التطبيق المحفوظة محليًا كنص JSON.
-class BackupService {
-  static const int version = 1;
-  static const String lastBackupKey = 'last_backup_at';
-  static const int reminderDays = 7;
-
-  static Future<DateTime?> lastBackupAt() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(lastBackupKey);
-    return raw == null ? null : DateTime.tryParse(raw);
-  }
-
-  static bool isDue(DateTime? last, {DateTime? now}) =>
-      last == null ||
-      (now ?? DateTime.now()).difference(last).inDays >= reminderDays;
-
-  static Future<String> exportAll() async {
-    final prefs = await SharedPreferences.getInstance();
-    final data = <String, dynamic>{};
-    for (final key in prefs.getKeys()) {
-      final value = prefs.get(key);
-      if (value is bool) {
-        data[key] = {'t': 'b', 'v': value};
-      } else if (value is int) {
-        data[key] = {'t': 'i', 'v': value};
-      } else if (value is double) {
-        data[key] = {'t': 'd', 'v': value};
-      } else if (value is String) {
-        data[key] = {'t': 's', 'v': value};
-      } else if (value is List) {
-        data[key] = {'t': 'l', 'v': value.map((e) => e.toString()).toList()};
-      }
-    }
-    await prefs.setString(lastBackupKey, DateTime.now().toIso8601String());
-    data[lastBackupKey] = {'t': 's', 'v': DateTime.now().toIso8601String()};
-    return jsonEncode({
-      'app': 'firdaws',
-      'version': version,
-      'exportedAt': DateTime.now().toIso8601String(),
-      'data': data,
-    });
-  }
-
-  /// يُرجع عدد العناصر المستعادة، أو يرمي FormatException عند نص غير صالح.
-  static Future<int> importAll(String raw) async {
-    final decoded = jsonDecode(raw.trim());
-    if (decoded is! Map ||
-        decoded['app'] != 'firdaws' ||
-        decoded['data'] is! Map) {
-      throw const FormatException('ليست نسخة احتياطية من الفردوس');
-    }
-    final prefs = await SharedPreferences.getInstance();
-    var restored = 0;
-    for (final entry in (decoded['data'] as Map).entries) {
-      final item = entry.value;
-      if (entry.key is! String || item is! Map) continue;
-      final key = entry.key as String;
-      final v = item['v'];
-      switch (item['t']) {
-        case 'b':
-          if (v is bool) {
-            await prefs.setBool(key, v);
-            restored++;
-          }
-        case 'i':
-          if (v is int) {
-            await prefs.setInt(key, v);
-            restored++;
-          }
-        case 'd':
-          if (v is num) {
-            await prefs.setDouble(key, v.toDouble());
-            restored++;
-          }
-        case 's':
-          if (v is String) {
-            await prefs.setString(key, v);
-            restored++;
-          }
-        case 'l':
-          if (v is List) {
-            await prefs.setStringList(key, v.map((e) => '$e').toList());
-            restored++;
-          }
-      }
-    }
-    return restored;
-  }
-}
 
 class BackupScreen extends StatefulWidget {
   const BackupScreen({super.key});
@@ -105,8 +13,13 @@ class BackupScreen extends StatefulWidget {
 
 class _BackupScreenState extends State<BackupScreen> {
   final TextEditingController _controller = TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
+  final TextEditingController _confirmPasswordController =
+      TextEditingController();
   bool _busy = false;
+  bool _encryptExport = false;
   DateTime? _lastBackup;
+  bool _reminderEnabled = false;
   bool _loadedBackupInfo = false;
 
   @override
@@ -117,9 +30,11 @@ class _BackupScreenState extends State<BackupScreen> {
 
   Future<void> _loadInfo() async {
     final last = await BackupService.lastBackupAt();
+    final reminder = await BackupService.reminderEnabled();
     if (!mounted) return;
     setState(() {
       _lastBackup = last;
+      _reminderEnabled = reminder;
       _loadedBackupInfo = true;
     });
   }
@@ -127,6 +42,8 @@ class _BackupScreenState extends State<BackupScreen> {
   @override
   void dispose() {
     _controller.dispose();
+    _passwordController.dispose();
+    _confirmPasswordController.dispose();
     super.dispose();
   }
 
@@ -136,16 +53,36 @@ class _BackupScreenState extends State<BackupScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  String _errorText(Object error) => error is FormatException
+      ? error.message.toString()
+      : 'حدث خطأ غير متوقع؛ لم تُرسل بياناتك إلى أي خادم.';
+
   Future<void> _export() async {
+    final password = _encryptExport ? _passwordController.text : null;
+    if (_encryptExport) {
+      if (password == null ||
+          password.length < BackupService.minimumPasswordLength) {
+        _snack('استخدم كلمة مرور من 12 محرفاً على الأقل.');
+        return;
+      }
+      if (password != _confirmPasswordController.text) {
+        _snack('كلمتا المرور غير متطابقتين.');
+        return;
+      }
+    }
+
     setState(() => _busy = true);
     try {
-      final json = await BackupService.exportAll();
+      final json = await BackupService.exportBackup(password: password);
       await Clipboard.setData(ClipboardData(text: json));
+      await BackupService.markSuccessfulExport();
       _controller.text = json;
-      _snack('تم نسخ النسخة الاحتياطية. الصقها في ملاحظة أو رسالة تحتفظ بها.');
       await _loadInfo();
-    } catch (_) {
-      _snack('تعذّر إنشاء النسخة الاحتياطية.');
+      _snack(password == null
+          ? 'نُسخت النسخة غير المشفّرة. احفظها في مكان خاص؛ من يملكها يستطيع قراءتها.'
+          : 'نُسخت النسخة المشفّرة. احفظ كلمة المرور منفصلة؛ لا يمكن استعادتها إذا فُقدت.');
+    } catch (error) {
+      _snack(_errorText(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -153,45 +90,116 @@ class _BackupScreenState extends State<BackupScreen> {
 
   Future<void> _paste() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
-    if (data?.text != null) {
-      setState(() => _controller.text = data!.text!);
-    }
+    if (!mounted || data?.text == null) return;
+    setState(() => _controller.text = data!.text!);
+  }
+
+  Future<bool> _confirmRestore(
+    BackupInspection preview,
+    BackupRestoreSummary summary,
+  ) async {
+    final bundle = preview.bundle;
+    final when = bundle.exportedAt.toLocal();
+    final date =
+        '${when.year}-${when.month.toString().padLeft(2, '0')}-${when.day.toString().padLeft(2, '0')}';
+    final warnings = <String>[
+      if (preview.isLegacy)
+        'تحذير: هذه نسخة v1 قديمة وغير مشفّرة؛ اعتبر مصدرها غير موثوق. ستُستورد المفاتيح المسموح بها فقط.',
+      if (preview.ignoredKeyCount > 0)
+        'سيتم تجاهل ${preview.ignoredKeyCount} مفتاحاً غير مسموح به، بما في ذلك مفاتيح النظام أو الإشعارات أو الموقع.',
+      if (preview.isEncrypted)
+        'تم التحقق من التشفير. كلمة المرور لا تُخزّن ولا يمكن استعادتها عند فقدها.',
+    ];
+    final accepted = await showDialog<bool>(
+          context: context,
+          builder: (context) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              title: const Text('معاينة الاستعادة'),
+              content: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('الإصدار: v${bundle.version}'),
+                    Text('تاريخ التصدير: $date'),
+                    Text('تفضيلات جديدة ستُضاف: ${summary.addedCount}'),
+                    Text('تفضيلات مختلفة ستُحدّث: ${summary.updatedCount}'),
+                    Text('تفضيلات مطابقة دون تغيير: ${summary.unchangedCount}'),
+                    Text(
+                        'إجمالي مفاتيح النسخة المسموح بها: ${preview.restoreCount}'),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'ستُحدّث المفاتيح المذكورة فقط؛ لن تُحذف التفضيلات الأخرى. '
+                      'قد يتعذر التراجع الكامل لأن SharedPreferences لا يوفر معاملة ذرية.',
+                    ),
+                    for (final warning in warnings) ...[
+                      const SizedBox(height: 8),
+                      Text(warning,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                            fontWeight: FontWeight.w600,
+                          )),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(false),
+                  child: const Text('إلغاء'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: const Text('تأكيد الاستعادة'),
+                ),
+              ],
+            ),
+          ),
+        ) ??
+        false;
+    return accepted;
   }
 
   Future<void> _import() async {
     final raw = _controller.text.trim();
     if (raw.isEmpty) {
-      _snack('الصق نص النسخة الاحتياطية أولًا.');
+      _snack('الصق نص النسخة الاحتياطية أولاً.');
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          title: const Text('استعادة البيانات'),
-          content: const Text(
-              'ستُستبدل البيانات الحالية بما في النسخة الاحتياطية. هل تريد المتابعة؟'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.of(context).pop(false),
-                child: const Text('إلغاء')),
-            FilledButton(
-                onPressed: () => Navigator.of(context).pop(true),
-                child: const Text('استعادة')),
-          ],
-        ),
-      ),
-    );
-    if (confirmed != true) return;
+
     setState(() => _busy = true);
     try {
-      final count = await BackupService.importAll(raw);
-      _snack('تمت استعادة $count عنصرًا. أعد فتح التطبيق لتظهر كل البيانات.');
-    } on FormatException {
-      _snack('النص غير صالح: تأكد من نسخ النسخة الاحتياطية كاملة.');
-    } catch (_) {
-      _snack('تعذّرت الاستعادة.');
+      // Validate the complete JSON, schema, allowlist and encrypted MAC before
+      // presenting the confirmation step or writing any preference.
+      final preview = await BackupService.inspectBackup(
+        raw,
+        password:
+            _passwordController.text.isEmpty ? null : _passwordController.text,
+      );
+      if (!mounted) return;
+      final summary = await BackupService.summarizeRestore(preview);
+      if (!mounted) return;
+      final confirmed = await _confirmRestore(preview, summary);
+      if (!confirmed || !mounted) return;
+
+      final report = await BackupService.restorePreview(preview);
+      if (!mounted) return;
+      if (report.succeeded) {
+        _snack(
+          'تم تحديث ${report.restoredCount} تفضيلاً محلياً. أغلق التطبيق وأعد فتحه لتحديث حالة المزوّدات المحفوظة في الذاكرة.',
+        );
+      } else if (report.rollbackFailures.isEmpty) {
+        _snack(
+          'فشلت الكتابة؛ جرت محاولة إعادة القيم السابقة. لا يضمن SharedPreferences ذرية العملية. ${report.failure}',
+        );
+      } else {
+        _snack(
+          'فشلت الاستعادة ولم ينجح التراجع عن ${report.rollbackFailures.length} مفاتيح. راجع الحالة ثم أعد فتح التطبيق. ${report.failure}',
+        );
+      }
+    } catch (error) {
+      _snack(_errorText(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -204,35 +212,101 @@ class _BackupScreenState extends State<BackupScreen> {
       textDirection: TextDirection.rtl,
       child: CalmPage(
         title: 'النسخ الاحتياطي',
-        subtitle: 'احفظ بياناتك أو انقلها إلى جهاز آخر',
+        subtitle: 'نسخة محلية آمنة للبيانات التي تختارها',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             CalmCard(
               child: Text(
-                'بياناتك (سجل الصلاة، التقدّم، الإعدادات، العلامات المرجعية) محفوظة على هذا الجهاز فقط. '
-                'صدّرها كنص وخزّنها في مكان آمن، ثم الصقها هنا لاستعادتها في أي وقت أو على جهاز آخر.',
+                'تُحفظ النسخة كنص على جهازك أو في الحافظة فقط؛ لا يوجد رفع أو مزامنة سحابية. '
+                'يشمل التصدير قائمة محددة من سجلات الصلاة والتقدّم والإشارات المرجعية وبعض التفضيلات. '
+                'لا تُصدّر مفاتيح النظام أو بيانات الموقع والإحداثيات أو إعدادات التنبيه والصوت أو الملف الشخصي والملاحظات الخاصة.',
                 style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
               ),
             ),
             const SizedBox(height: 14),
+            CalmCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    value: _encryptExport,
+                    onChanged: _busy
+                        ? null
+                        : (value) => setState(() => _encryptExport = value),
+                    title: const Text('تشفير النسخة بكلمة مرور'),
+                    subtitle: const Text(
+                        'AES-256-GCM مع اشتقاق مفتاح PBKDF2-HMAC-SHA256'),
+                  ),
+                  if (_encryptExport) ...[
+                    TextField(
+                      controller: _passwordController,
+                      obscureText: true,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      textDirection: TextDirection.ltr,
+                      decoration: const InputDecoration(
+                        labelText: 'كلمة المرور (12 محرفاً على الأقل)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _confirmPasswordController,
+                      obscureText: true,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      textDirection: TextDirection.ltr,
+                      decoration: const InputDecoration(
+                        labelText: 'تأكيد كلمة المرور',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'لا تحفظ كلمة المرور داخل النسخة أو التطبيق. إذا نسيتها فلن يمكن فك التشفير أو استعادتها.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            SwitchListTile.adaptive(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+              value: _reminderEnabled,
+              onChanged: _busy
+                  ? null
+                  : (value) async {
+                      setState(() => _reminderEnabled = value);
+                      await BackupService.setReminderEnabled(value);
+                    },
+              title: const Text('تذكير اختياري داخل شاشة النسخ'),
+              subtitle: const Text(
+                'يعرض التنبيه هنا بعد ٧ أيام عند فتح الشاشة. لا يرسل إشعارًا بعد إغلاق التطبيق.',
+              ),
+            ),
             if (_loadedBackupInfo)
               Padding(
                 padding: const EdgeInsets.only(bottom: 14),
                 child: CalmCard(
                   child: Row(children: [
                     Icon(
-                        BackupService.isDue(_lastBackup)
-                            ? Icons.warning_amber_rounded
-                            : Icons.check_circle_outline_rounded,
-                        color: theme.colorScheme.primary),
+                      _reminderEnabled && BackupService.isDue(_lastBackup)
+                          ? Icons.warning_amber_rounded
+                          : Icons.check_circle_outline_rounded,
+                      color: theme.colorScheme.primary,
+                    ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(_lastBackup == null
-                          ? 'لم تأخذ نسخة احتياطية بعد. يُفضّل أخذ نسخة الآن.'
-                          : BackupService.isDue(_lastBackup)
-                              ? 'مرّ أكثر من أسبوع على آخر نسخة (${_lastBackup!.year}-${_lastBackup!.month}-${_lastBackup!.day}). خذ نسخة جديدة.'
-                              : 'آخر نسخة احتياطية: ${_lastBackup!.year}-${_lastBackup!.month}-${_lastBackup!.day}'),
+                          ? 'لم تصدّر نسخة بعد.'
+                          : _reminderEnabled && BackupService.isDue(_lastBackup)
+                              ? 'مرّ أسبوع أو أكثر على آخر نسخ ناجح (${_lastBackup!.year}-${_lastBackup!.month}-${_lastBackup!.day}).'
+                              : 'آخر نسخ ناجح: ${_lastBackup!.year}-${_lastBackup!.month}-${_lastBackup!.day}'),
                     ),
                   ]),
                 ),
@@ -240,7 +314,9 @@ class _BackupScreenState extends State<BackupScreen> {
             FilledButton.icon(
               onPressed: _busy ? null : _export,
               icon: const Icon(Icons.copy_all_rounded),
-              label: const Text('تصدير ونسخ إلى الحافظة'),
+              label: Text(_encryptExport
+                  ? 'إنشاء نسخة مشفّرة ونسخها'
+                  : 'إنشاء نسخة ونسخها'),
               style: FilledButton.styleFrom(minimumSize: const Size(0, 50)),
             ),
             const SizedBox(height: 16),
@@ -250,6 +326,7 @@ class _BackupScreenState extends State<BackupScreen> {
               maxLines: 8,
               textDirection: TextDirection.ltr,
               decoration: const InputDecoration(
+                labelText: 'نص النسخة الاحتياطية للاستعادة',
                 hintText: 'الصق هنا نص النسخة الاحتياطية للاستعادة',
                 border: OutlineInputBorder(),
               ),
@@ -271,13 +348,17 @@ class _BackupScreenState extends State<BackupScreen> {
                   child: FilledButton.icon(
                     onPressed: _busy ? null : _import,
                     icon: const Icon(Icons.restore_rounded),
-                    label: const Text('استعادة'),
+                    label: const Text('تحقق ومعاينة'),
                     style:
                         FilledButton.styleFrom(minimumSize: const Size(0, 48)),
                   ),
                 ),
               ],
             ),
+            if (_busy) ...[
+              const SizedBox(height: 14),
+              const Center(child: CircularProgressIndicator()),
+            ],
           ],
         ),
       ),

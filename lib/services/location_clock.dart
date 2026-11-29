@@ -11,7 +11,8 @@ import 'package:timezone/timezone.dart' as tz;
 /// displayed wall-clock fields (hour, minute) and the "today" date used for
 /// the calculation need to follow the location's zone.
 ///
-/// When no zone is known (null), behaviour is unchanged: the device zone is used.
+/// When no IANA zone is documented (null), the device zone is used as a
+/// fallback. That fallback is not a claim of accurate local time at the city.
 class LocationClock {
   LocationClock._();
 
@@ -57,10 +58,36 @@ class LocationClock {
     'أستراليا': 'Australia/Sydney',
   };
 
+  /// Explicit city exceptions for countries whose cities do not share a zone.
+  /// These ids are deliberately tied to the preset city name, not inferred
+  /// from arbitrary GPS coordinates or a broad country label.
+  static const Map<String, String> _cityZoneOverrides = {
+    'نيويورك، أمريكا': 'America/New_York',
+    'تورونتو، كندا': 'America/Toronto',
+  };
+
   /// Zone id for a preset city name such as "القاهرة، مصر", or null.
   static String? zoneIdForPresetName(String name) {
+    final exact = _cityZoneOverrides[name.trim()];
+    if (exact != null) return exact;
     if (!name.contains('،')) return null;
     return _countryZones[name.split('،').last.trim()];
+  }
+
+  /// Whether an id exists in the bundled IANA database without changing the
+  /// currently active prayer-location zone.
+  static bool isValidZoneId(String? id) {
+    if (id == null || id.trim().isEmpty) return false;
+    if (!_dbReady) {
+      tzdata.initializeTimeZones();
+      _dbReady = true;
+    }
+    try {
+      tz.getLocation(id.trim());
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Sets the active zone. Unknown or null ids fall back to the device zone.

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/location_clock.dart';
 import '../services/location_service.dart';
 import 'calm_ui.dart';
 
@@ -10,6 +11,7 @@ class ManualCityPicker {
   static Future<CityPreset?> show(
     BuildContext context, {
     String? selectedCityName,
+    bool saveOnly = false,
   }) {
     var query = '';
     return showModalBottomSheet<CityPreset>(
@@ -32,9 +34,19 @@ class ManualCityPicker {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'اختيار المدينة',
+                      saveOnly ? 'حفظ مدينة للسفر' : 'اختيار المدينة',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
+                    if (saveOnly) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'حفظ المدينة لا يغيّر المدينة النشطة. فعّلها لاحقاً من قائمة المدن المحفوظة.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              height: 1.45,
+                            ),
+                      ),
+                    ],
                     const SizedBox(height: 14),
                     TextField(
                       autofocus: false,
@@ -66,13 +78,23 @@ class ManualCityPicker {
                                     Icons.location_city_rounded,
                                   ),
                                   title: Text(city.name),
+                                  subtitle: saveOnly
+                                      ? Text(
+                                          LocationClock.zoneIdForPresetName(
+                                                city.name,
+                                              ) ??
+                                              'لا تتوفر منطقة زمنية موثقة',
+                                        )
+                                      : null,
                                   trailing: selected
                                       ? Icon(
                                           Icons.check_rounded,
                                           color: scheme.primary,
                                         )
                                       : Icon(
-                                          Icons.chevron_left_rounded,
+                                          saveOnly
+                                              ? Icons.bookmark_add_outlined
+                                              : Icons.chevron_left_rounded,
                                           color: scheme.onSurfaceVariant,
                                         ),
                                   onTap: () => Navigator.of(sheetContext)

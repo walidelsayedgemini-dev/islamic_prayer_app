@@ -9,22 +9,30 @@ import '../models/adhan_skin_catalog.dart';
 import '../models/font_catalog.dart';
 import '../models/prayer_alarm_preference.dart';
 import '../models/prayer_model.dart';
+import '../models/saved_prayer_location.dart';
 import '../services/arena_sfx_service.dart';
 import '../services/firdaws_native_service.dart';
 import '../services/location_clock.dart';
 import '../services/location_service.dart';
 import '../services/notification_service.dart';
+import '../services/saved_prayer_locations_store.dart';
 import '../theme/islamic_theme.dart';
 
 class SettingsProvider extends ChangeNotifier {
   SettingsProvider({
     Future<DetectedLocationResult> Function()? locationDetector,
-  }) : _locationDetector =
-            locationDetector ?? LocationService.detectCurrentLocation;
+    SavedPrayerLocationsStore? savedLocationsStore,
+  })  : _locationDetector =
+            locationDetector ?? LocationService.detectCurrentLocation,
+        _savedLocationsStore =
+            savedLocationsStore ?? const SavedPrayerLocationsStore();
 
   final Future<DetectedLocationResult> Function() _locationDetector;
+  final SavedPrayerLocationsStore _savedLocationsStore;
   SharedPreferences? _prefs;
   int _locationRequestGeneration = 0;
+  Future<void> _savedLocationWriteQueue = Future<void>.value();
+  List<SavedPrayerLocation> _savedPrayerLocations = const [];
 
   // القيم الافتراضية لتطبيق الفردوس
   CalculationMethod _calculationMethod = CalculationMethod.umm_al_qura;
@@ -115,8 +123,22 @@ class SettingsProvider extends ChangeNotifier {
   double get latitude => _latitude;
   double get longitude => _longitude;
   String get cityName => _cityName;
+  List<SavedPrayerLocation> get savedPrayerLocations =>
+      List.unmodifiable(_savedPrayerLocations);
 
-  /// IANA zone of the selected/detected location. Null means the device zone.
+  String? get activeSavedLocationId {
+    for (final location in _savedPrayerLocations) {
+      if (location.name == _cityName &&
+          (location.latitude - _latitude).abs() < 0.00001 &&
+          (location.longitude - _longitude).abs() < 0.00001) {
+        return location.id;
+      }
+    }
+    return null;
+  }
+
+  /// IANA zone of the active location. Null means an undocumented zone and a
+  /// device-clock fallback, which may not match local city time.
   String? get timeZoneId => _timeZoneId;
   String? _timeZoneId;
 
@@ -130,15 +152,9 @@ class SettingsProvider extends ChangeNotifier {
     }
   }
 
-  String? _presetZoneFor(double lat, double lng) {
-    final city = LocationService.findNearestPresetCity(lat, lng);
-    return city == null ? null : LocationClock.zoneIdForPresetName(city.name);
-  }
-
   String get locationSourceLabel => _locationSourceLabel;
   bool get hasConfirmedLocation => _hasConfirmedLocation;
-  bool get canSchedulePrayerAlerts =>
-      _isInitialized && _hasConfirmedLocation;
+  bool get canSchedulePrayerAlerts => _isInitialized && _hasConfirmedLocation;
   bool get isDetectingLocation => _isDetectingLocation;
   String get lastLocationStatus => _lastLocationStatus;
   String? get lastLocationError => _lastLocationError;
@@ -196,6 +212,7 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> init() async {
     try {
       _prefs = await SharedPreferences.getInstance();
+      await _loadSavedPrayerLocations();
       _loadPreferences();
     } catch (e) {
       debugPrint("Prefs init error: $e");
@@ -279,6 +296,7 @@ class SettingsProvider extends ChangeNotifier {
     _longitude = savedLongitude ?? 46.6753;
     _timeZoneId = _prefs!.getString('tz_id');
     LocationClock.setZoneId(_timeZoneId);
+    _timeZoneId = LocationClock.zoneId;
     final savedCity = _prefs!.getString('city_name');
     final hasSavedLocation = savedLatitude != null &&
         savedLongitude != null &&
@@ -347,6 +365,75 @@ class SettingsProvider extends ChangeNotifier {
     if (_isAutoLocation && _firstRunSetupCompleted) {
       Future.microtask(() => refreshCurrentLocation(silent: true));
     }
+  }
+
+  Future<void> _loadSavedPrayerLocations() async {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    _savedPrayerLocations = _savedLocationsStore.read(prefs);
+
+    // Import the previous single active location exactly once. Legacy keys are
+    // deliberately retained, so a rollback continues to have the old data.
+    if (prefs.getString(SavedPrayerLocationsStore.storageKey) != null) return;
+    final latitude = prefs.getDouble('lat');
+    final longitude = prefs.getDouble('lng');
+    final name = prefs.getString('city_name');
+    if (latitude == null ||
+        longitude == null ||
+        name == null ||
+        name.trim().isEmpty ||
+        name.contains('جاري')) {
+      return;
+    }
+    final isAutomatic = prefs.getBool('auto_loc') ?? true;
+    final legacyZone = prefs.getString('tz_id');
+    final legacySource = prefs.getString('location_source') ?? '';
+    final automaticZoneIsDocumented =
+        isAutomatic && legacySource.contains('الشبكة');
+    final isKnownPreset =
+        LocationService.presetCities.any((city) => city.name == name);
+    final presetZone = !isAutomatic && isKnownPreset
+        ? LocationClock.zoneIdForPresetName(name)
+        : null;
+    final mayTrustLegacyZone = !isAutomatic || automaticZoneIsDocumented;
+    final zone = mayTrustLegacyZone && LocationClock.isValidZoneId(legacyZone)
+        ? legacyZone!.trim()
+        : presetZone;
+    if (isAutomatic &&
+        !automaticZoneIsDocumented &&
+        LocationClock.isValidZoneId(legacyZone)) {
+      // Older releases inferred a timezone from the nearest preset for GPS.
+      // Keep its bytes for recovery, but do not present/use it as documented.
+      await prefs.setString('tz_id_unverified_legacy_backup', legacyZone!);
+      await prefs.remove('tz_id');
+    }
+    _savedPrayerLocations = [
+      SavedPrayerLocation(
+        id: SavedPrayerLocation.stableIdForCoordinates(
+          source: 'legacy',
+          latitude: latitude,
+          longitude: longitude,
+        ),
+        name: name,
+        latitude: latitude,
+        longitude: longitude,
+        timeZoneId: zone,
+        origin: 'legacy',
+      ),
+    ];
+    await _savedLocationsStore.write(prefs, _savedPrayerLocations);
+  }
+
+  Future<void> _persistSavedPrayerLocations() {
+    final prefs = _prefs;
+    if (prefs == null) return Future<void>.value();
+    _savedLocationWriteQueue = _savedLocationWriteQueue.then((_) async {
+      await _savedLocationsStore.write(
+        prefs,
+        List<SavedPrayerLocation>.of(_savedPrayerLocations),
+      );
+    });
+    return _savedLocationWriteQueue;
   }
 
   void _loadOffsetProfiles() {
@@ -583,8 +670,9 @@ class SettingsProvider extends ChangeNotifier {
         _activateOffsetProfile(_latitude, _longitude);
         _persistCurrentOffsetProfile();
         _cityName = result.displayName;
-        _setTimeZone(result.timeZoneId ??
-            _presetZoneFor(result.latitude!, result.longitude!));
+        // A zone is accepted only when the detector explicitly reports it.
+        // Proximity to a preset city is not enough evidence to infer a GPS zone.
+        _setTimeZone(result.timeZoneId);
         _isAutoLocation = true;
         _locationSourceLabel = result.sourceLabel;
         _hasConfirmedLocation = true;
@@ -818,6 +906,113 @@ class SettingsProvider extends ChangeNotifier {
     _rescheduleNotifications();
   }
 
+  Future<bool> savePresetCity(CityPreset city) async {
+    _pausePendingLocationLookupForSavedCity();
+    final location = SavedPrayerLocation(
+      id: SavedPrayerLocation.stableIdForCoordinates(
+        source: 'preset',
+        latitude: city.latitude,
+        longitude: city.longitude,
+      ),
+      name: city.name,
+      latitude: city.latitude,
+      longitude: city.longitude,
+      timeZoneId: LocationClock.zoneIdForPresetName(city.name),
+      origin: 'preset',
+    );
+    if (_savedPrayerLocations.any((saved) => saved.id == location.id)) {
+      return false;
+    }
+    _savedPrayerLocations = [..._savedPrayerLocations, location];
+    notifyListeners();
+    await _persistSavedPrayerLocations();
+    return true;
+  }
+
+  Future<bool> saveCurrentLocation() async {
+    if (!_hasConfirmedLocation) return false;
+    _pausePendingLocationLookupForSavedCity();
+    final isManual = !_isAutoLocation;
+    final location = SavedPrayerLocation(
+      id: SavedPrayerLocation.stableIdForCoordinates(
+        source: isManual ? 'preset' : 'gps',
+        latitude: _latitude,
+        longitude: _longitude,
+      ),
+      name: _cityName,
+      latitude: _latitude,
+      longitude: _longitude,
+      timeZoneId: LocationClock.isValidZoneId(_timeZoneId) ? _timeZoneId : null,
+      origin: isManual ? 'preset' : 'gps',
+    );
+    if (_savedPrayerLocations.any((saved) => saved.id == location.id)) {
+      return false;
+    }
+    _savedPrayerLocations = [..._savedPrayerLocations, location];
+    notifyListeners();
+    await _persistSavedPrayerLocations();
+    return true;
+  }
+
+  void _pausePendingLocationLookupForSavedCity() {
+    if (!_isDetectingLocation) return;
+    // The user is editing the travel list, not asking to replace the active
+    // city. Keep automatic mode enabled but discard this outstanding result.
+    _locationRequestGeneration++;
+    _isDetectingLocation = false;
+    _lastLocationStatus = 'حُفظت المدينة دون تغيير الموقع النشط';
+    notifyListeners();
+  }
+
+  Future<bool> activateSavedLocation(String id) async {
+    SavedPrayerLocation? location;
+    for (final saved in _savedPrayerLocations) {
+      if (saved.id == id) {
+        location = saved;
+        break;
+      }
+    }
+    if (location == null) return false;
+
+    // Invalidate an in-flight GPS/IP lookup before changing the single active
+    // location, so its late result cannot overwrite the travel destination.
+    _locationRequestGeneration++;
+    _isDetectingLocation = false;
+    _persistCurrentOffsetProfile();
+    _latitude = location.latitude;
+    _longitude = location.longitude;
+    _activateOffsetProfile(_latitude, _longitude);
+    _persistCurrentOffsetProfile();
+    _cityName = location.name;
+    _setTimeZone(location.timeZoneId);
+    _isAutoLocation = false;
+    _locationSourceLabel = 'مدينة محفوظة للسفر';
+    _hasConfirmedLocation = true;
+    _lastLocationStatus = 'المدينة النشطة للحساب والتنبيهات';
+    _lastLocationError = null;
+    _prefs?.setDouble('lat', _latitude);
+    _prefs?.setDouble('lng', _longitude);
+    _prefs?.setString('city_name', _cityName);
+    _prefs?.setBool('auto_loc', false);
+    _prefs?.setString('location_source', _locationSourceLabel);
+    _prefs?.setBool('location_confirmed', true);
+    notifyListeners();
+    _rescheduleNotifications();
+    return true;
+  }
+
+  Future<void> deleteSavedLocation(String id) async {
+    final updated = _savedPrayerLocations
+        .where((location) => location.id != id)
+        .toList(growable: false);
+    if (updated.length == _savedPrayerLocations.length) return;
+    _savedPrayerLocations = updated;
+    notifyListeners();
+    // Active legacy keys are intentionally left intact even when their saved
+    // shortcut is removed; deletion never changes today's calculation city.
+    await _persistSavedPrayerLocations();
+  }
+
   void setManualLocation(double lat, double lng, String name) {
     // Manual selection always wins over an older GPS/IP request still in flight.
     _locationRequestGeneration++;
@@ -828,8 +1023,7 @@ class SettingsProvider extends ChangeNotifier {
     _activateOffsetProfile(lat, lng);
     _persistCurrentOffsetProfile();
     _cityName = name;
-    _setTimeZone(
-        LocationClock.zoneIdForPresetName(name) ?? _presetZoneFor(lat, lng));
+    _setTimeZone(LocationClock.zoneIdForPresetName(name));
     _isAutoLocation = false;
     _locationSourceLabel = 'اختيار يدوي من قائمة المدن';
     _hasConfirmedLocation = true;

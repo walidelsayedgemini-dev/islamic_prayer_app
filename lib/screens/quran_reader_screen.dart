@@ -1,15 +1,19 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/islamic_audio_data.dart';
+import '../models/quran_khatma_plan.dart';
 import '../models/quran_model.dart';
 import '../providers/audio_player_provider.dart';
 import '../providers/firdaws_user_provider.dart';
 import '../providers/settings_provider.dart';
 import '../services/activity_stats_store.dart';
+import '../services/notification_service.dart';
 import '../services/quran_bookmarks_store.dart';
+import '../services/quran_khatma_store.dart';
 import '../theme/islamic_theme.dart';
 import '../widgets/audio_download_manager_sheet.dart';
 import '../widgets/firdaws_brand_logo.dart';
@@ -50,6 +54,9 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
   List<QuranBookmark> _bookmarks = [];
   int _wirdGoal = 2;
   Set<int> _wirdPagesToday = {};
+  QuranKhatmaPlan? _khatmaPlan;
+  bool _khatmaLoading = true;
+  bool _autoRecordKhatmaOnPositionSave = false;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _readerScrollController = ScrollController();
 
@@ -59,6 +66,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     _loadPreferences();
     _loadBookmarks();
     _loadWird();
+    _loadKhatmaPlan();
     _loadQuranData();
   }
 
@@ -81,6 +89,8 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
             prefs.getBool('quran_use_amiri_font') ?? true;
         _lastReadSurah = prefs.getInt('quran_last_surah');
         _lastReadAyah = prefs.getInt('quran_last_ayah');
+        _autoRecordKhatmaOnPositionSave =
+            prefs.getBool(QuranKhatmaStore.autoRecordOnSaveKey) ?? false;
       });
     } catch (_) {}
   }
@@ -93,6 +103,131 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
       _wirdGoal = goal;
       _wirdPagesToday = pages;
     });
+  }
+
+  Future<void> _loadKhatmaPlan() async {
+    final plan = await QuranKhatmaStore.load();
+    if (!mounted) return;
+    setState(() {
+      _khatmaPlan = plan;
+      _khatmaLoading = false;
+    });
+    if (plan != null &&
+        plan.isActive &&
+        !plan.isPaused &&
+        plan.reminderEnabled) {
+      await NotificationService().scheduleKhatmaReminder(
+        hour: plan.reminderHour,
+        minute: plan.reminderMinute,
+      );
+    }
+  }
+
+  Future<void> _recordKhatmaPage(int page) async {
+    final plan = _khatmaPlan;
+    if (plan == null || !plan.isActive || plan.isPaused) return;
+    final updated = await QuranKhatmaStore.recordPage(page);
+    if (!mounted || updated == null) return;
+    setState(() => _khatmaPlan = updated);
+    if (!updated.isActive) {
+      await NotificationService().cancelKhatmaReminderNotification();
+    }
+  }
+
+  Future<void> _toggleKhatmaReminder(bool enabled) async {
+    final plan = _khatmaPlan;
+    if (plan == null || !plan.isActive || (plan.isPaused && enabled)) return;
+    final notifications = NotificationService();
+    if (!enabled) {
+      final result = await notifications.cancelKhatmaReminderNotification();
+      final updated = plan.copyWith(reminderEnabled: false);
+      await QuranKhatmaStore.save(updated);
+      if (!mounted) return;
+      setState(() => _khatmaPlan = updated);
+      if (result.status == ReminderNotificationScheduleStatus.failed) {
+        _showKhatmaReminderMessage('تعذّر إلغاء التذكير؛ جرّب مرة أخرى.');
+      }
+      return;
+    }
+
+    final selectedTime = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: plan.reminderHour,
+        minute: plan.reminderMinute,
+      ),
+      helpText: 'اختر وقت التذكير اليومي',
+    );
+    if (selectedTime == null || !mounted) return;
+
+    final permissionGranted =
+        await notifications.requestKhatmaReminderPermissions();
+    if (!permissionGranted) {
+      _showKhatmaReminderMessage(
+        'لم يتم تفعيل التذكير. اسمح بإشعارات الفردوس من إعدادات الجهاز.',
+      );
+      return;
+    }
+    final result = await notifications.scheduleKhatmaReminder(
+      hour: selectedTime.hour,
+      minute: selectedTime.minute,
+    );
+    if (result.status != ReminderNotificationScheduleStatus.scheduled) {
+      _showKhatmaReminderMessage(
+        result.status == ReminderNotificationScheduleStatus.permissionDenied
+            ? 'إذن الإشعارات غير متاح؛ راجع إعدادات الجهاز.'
+            : 'تعذّر جدولة التذكير على هذا الجهاز.',
+      );
+      return;
+    }
+    final updated = plan.copyWith(
+      reminderEnabled: true,
+      reminderHour: selectedTime.hour,
+      reminderMinute: selectedTime.minute,
+    );
+    await QuranKhatmaStore.save(updated);
+    if (!mounted) return;
+    setState(() => _khatmaPlan = updated);
+    _showKhatmaReminderMessage('تم تفعيل التذكير اليومي الهادئ.');
+  }
+
+  void _showKhatmaReminderMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 3)),
+    );
+  }
+
+  Future<void> _setKhatmaAutoRecordOnPositionSave(bool enabled) async {
+    if (enabled) {
+      final accepted = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => Directionality(
+              textDirection: TextDirection.rtl,
+              child: AlertDialog(
+                title: const Text('تأكيد التسجيل التلقائي'),
+                content: const Text(
+                  'لن تُحتسب الصفحة عند فتح السورة أو التمرير. ستُسجل صفحة المصحف مرة واحدة فقط عندما تضغط بنفسك على زر حفظ موضع القراءة عند آية. هل تريد تفعيل ذلك؟',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('إلغاء'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('تفعيل التسجيل'),
+                  ),
+                ],
+              ),
+            ),
+          ) ??
+          false;
+      if (!accepted || !mounted) return;
+    }
+    await QuranKhatmaStore.setAutoRecordOnSaveEnabled(enabled);
+    if (!mounted) return;
+    setState(() => _autoRecordKhatmaOnPositionSave = enabled);
   }
 
   Future<void> _markWirdPage(int page) async {
@@ -119,9 +254,8 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                 ListTile(
                   title: Text(
                       '$g صفحة يوميًا — ختمة في ${QuranWirdStore.daysToFinish(g)} يومًا'),
-                  trailing: g == _wirdGoal
-                      ? const Icon(Icons.check_rounded)
-                      : null,
+                  trailing:
+                      g == _wirdGoal ? const Icon(Icons.check_rounded) : null,
                   onTap: () => Navigator.of(context).pop(g),
                 ),
             ],
@@ -181,6 +315,380 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<(QuranKhatmaTargetType, int)?> _chooseKhatmaTarget(
+      QuranKhatmaPlan? current) async {
+    var durationSelected =
+        current?.targetType == QuranKhatmaTargetType.duration;
+    final controller = TextEditingController(
+      text: (current?.targetValue ?? (durationSelected ? 30 : 5)).toString(),
+    );
+    final formKey = GlobalKey<FormState>();
+    try {
+      return await showDialog<(QuranKhatmaTargetType, int)>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              title: Text(current == null ? 'خطة ختمة جديدة' : 'تعديل الخطة'),
+              content: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    RadioListTile<bool>(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('مدة للختمة'),
+                      value: true,
+                      groupValue: durationSelected,
+                      onChanged: (value) => setDialogState(
+                          () => durationSelected = value ?? true),
+                    ),
+                    RadioListTile<bool>(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('هدف صفحات يومي'),
+                      value: false,
+                      groupValue: durationSelected,
+                      onChanged: (value) => setDialogState(
+                          () => durationSelected = value ?? false),
+                    ),
+                    TextFormField(
+                      controller: controller,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: durationSelected
+                            ? 'عدد الأيام (١–٦٠٤)'
+                            : 'صفحة يوميًا (١–٦٠٤)',
+                      ),
+                      validator: (value) {
+                        final parsed = int.tryParse(value ?? '');
+                        if (parsed == null || parsed < 1 || parsed > 604) {
+                          return 'أدخل عددًا من ١ إلى ٦٠٤';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'تبدأ الخطة من الآن، ولا تُحتسب قراءة سابقة.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('إلغاء'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    if (!(formKey.currentState?.validate() ?? false)) return;
+                    final target = int.parse(controller.text.trim());
+                    Navigator.of(dialogContext).pop((
+                      durationSelected
+                          ? QuranKhatmaTargetType.duration
+                          : QuranKhatmaTargetType.dailyPages,
+                      target,
+                    ));
+                  },
+                  child: Text(current == null ? 'ابدأ الآن' : 'متابعة'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  Future<void> _startOrEditKhatmaPlan({bool edit = false}) async {
+    final existing = edit ? _khatmaPlan : null;
+    final selection = await _chooseKhatmaTarget(existing);
+    if (selection == null || !mounted) return;
+    if (edit) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('تأكيد تعديل الخطة'),
+            content: const Text(
+                'سيُحدّث الهدف مع الاحتفاظ بتاريخ البدء والصفحات المسجّلة. هل تتابع؟'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('تأكيد التعديل'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (confirmed != true || existing == null) return;
+      final updated = existing.copyWith(
+        targetType: selection.$1,
+        targetValue: selection.$2,
+      );
+      await QuranKhatmaStore.save(updated);
+      if (mounted) setState(() => _khatmaPlan = updated);
+      await _syncKhatmaReminder(updated);
+      return;
+    }
+    final created = await QuranKhatmaStore.startNew(
+      targetType: selection.$1,
+      targetValue: selection.$2,
+    );
+    if (mounted) setState(() => _khatmaPlan = created);
+  }
+
+  Future<void> _toggleKhatmaPause() async {
+    final plan = _khatmaPlan;
+    if (plan == null || !plan.isActive) return;
+    final action = plan.isPaused ? 'استئناف' : 'إيقاف مؤقت';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: Text('تأكيد $action الخطة'),
+          content: Text('هل تريد $action خطة الختمة الحالية؟'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('تأكيد'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+    final updated = plan.copyWith(isPaused: !plan.isPaused);
+    await QuranKhatmaStore.save(updated);
+    if (mounted) setState(() => _khatmaPlan = updated);
+    await _syncKhatmaReminder(updated);
+  }
+
+  Future<void> _stopKhatmaPlan() async {
+    final plan = _khatmaPlan;
+    if (plan == null || !plan.isActive) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('إيقاف خطة الختمة؟'),
+          content: const Text(
+              'سيُحفظ سجلها محليًا، ولن يُحتسب أي تقدم جديد. يمكنك بدء خطة جديدة لاحقًا من الصفر.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('متابعة الخطة'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('إيقاف الخطة'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+    final updated = plan.copyWith(isActive: false, isPaused: false);
+    await QuranKhatmaStore.save(updated);
+    if (mounted) setState(() => _khatmaPlan = updated);
+    await _syncKhatmaReminder(updated);
+  }
+
+  Future<void> _syncKhatmaReminder(QuranKhatmaPlan plan) async {
+    if (plan.isActive && !plan.isPaused && plan.reminderEnabled) {
+      await NotificationService().scheduleKhatmaReminder(
+        hour: plan.reminderHour,
+        minute: plan.reminderMinute,
+      );
+    } else {
+      await NotificationService().cancelKhatmaReminderNotification();
+    }
+  }
+
+  Widget _buildKhatmaCard(Color accent, ThemePalette palette) {
+    final plan = _khatmaPlan;
+    if (_khatmaLoading) {
+      return _readingSurface(
+        palette: palette,
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (plan == null || !plan.isActive) {
+      return _readingSurface(
+        palette: palette,
+        borderColor: accent.withOpacity(.42),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Icon(Icons.auto_stories_rounded, color: accent),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  plan?.isComplete == true
+                      ? 'أتممت الختمة، تقبّل الله منك'
+                      : 'خطة ختمة اختيارية',
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Text(
+              'خطة محلية جديدة تبدأ من الصفر؛ لا تُستنتج قراءة سابقة ولا يتغير وردك اليومي.',
+              style: TextStyle(color: palette.textSecondary, height: 1.5),
+            ),
+            const SizedBox(height: 10),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FilledButton.icon(
+                onPressed: () => _startOrEditKhatmaPlan(),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('ابدأ خطة ختمة جديدة'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: accent,
+                  foregroundColor: palette.onAccentColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final pagesDone = plan.completedPages.length;
+    final targetDescription = plan.targetType == QuranKhatmaTargetType.duration
+        ? 'المدة: ${toArabicIndicDigits(plan.targetValue)} يومًا'
+        : 'الهدف: ${toArabicIndicDigits(plan.targetValue)} صفحة يوميًا';
+    final status = plan.isPaused
+        ? 'الخطة متوقفة مؤقتًا'
+        : 'المتبقي ${toArabicIndicDigits(plan.pagesRemaining)} صفحة';
+    return _readingSurface(
+      palette: palette,
+      borderColor: accent.withOpacity(.55),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            Icon(Icons.auto_stories_rounded, color: accent),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text('خطة ختمتي',
+                  style: TextStyle(
+                      color: palette.textPrimary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16)),
+            ),
+            Text(targetDescription,
+                style: TextStyle(color: palette.textSecondary, fontSize: 12)),
+          ]),
+          const SizedBox(height: 11),
+          Text(
+            '$status • ${toArabicIndicDigits(pagesDone)} من ${toArabicIndicDigits(QuranKhatmaPlan.totalPages)} صفحة فريدة',
+            style: TextStyle(color: palette.textPrimary, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: plan.progress,
+              minHeight: 9,
+              backgroundColor: accent.withOpacity(.14),
+              color: accent,
+            ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            'التسجيل يدوي من زر «حفظ الموضع» داخل الصفحة. الأيام المتبقية من المدة المستهدفة: ${toArabicIndicDigits(plan.estimatedDaysRemaining)} يومًا.',
+            style: TextStyle(color: palette.textSecondary, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: _autoRecordKhatmaOnPositionSave,
+            onChanged: _setKhatmaAutoRecordOnPositionSave,
+            title: const Text('احتساب الصفحة عند حفظ موضع الآية'),
+            subtitle: const Text(
+              'اختياري. فتح السورة أو التمرير لا يسجل تقدمًا؛ كل صفحة تُحسب مرة واحدة.',
+            ),
+          ),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: !kIsWeb && plan.reminderEnabled,
+            onChanged: kIsWeb || (plan.isPaused && !plan.reminderEnabled)
+                ? null
+                : _toggleKhatmaReminder,
+            title: const Text(kIsWeb
+                ? 'تذكير الختمة (غير متاح على الويب)'
+                : 'تذكير يومي بالختمة'),
+            subtitle: Text(
+              kIsWeb
+                  ? 'التذكير المحلي متاح على Android وiOS فقط.'
+                  : plan.isPaused
+                      ? 'التذكير موقوف مع الخطة مؤقتًا.'
+                      : plan.reminderEnabled
+                          ? 'إشعار هادئ يوميًا الساعة ${TimeOfDay(hour: plan.reminderHour, minute: plan.reminderMinute).format(context)}.'
+                          : 'اختياري، بإشعار صامت وفي الوقت الذي تختاره.',
+            ),
+          ),
+          if (plan.reminderEnabled && !kIsWeb)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed:
+                    plan.isPaused ? null : () => _toggleKhatmaReminder(true),
+                icon: const Icon(Icons.schedule_rounded, size: 18),
+                label: const Text('تغيير وقت التذكير'),
+              ),
+            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton.icon(
+                onPressed: () => _startOrEditKhatmaPlan(edit: true),
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('تعديل'),
+              ),
+              TextButton.icon(
+                onPressed: _toggleKhatmaPause,
+                icon: Icon(plan.isPaused
+                    ? Icons.play_arrow_rounded
+                    : Icons.pause_rounded),
+                label: Text(plan.isPaused ? 'استئناف' : 'إيقاف مؤقت'),
+              ),
+              TextButton.icon(
+                onPressed: _stopKhatmaPlan,
+                icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                label: const Text('إيقاف الخطة'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -269,7 +777,8 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                                 },
                                 trailing: IconButton(
                                   tooltip: 'حذف العلامة',
-                                  icon: const Icon(Icons.delete_outline_rounded),
+                                  icon:
+                                      const Icon(Icons.delete_outline_rounded),
                                   onPressed: () async {
                                     final updated = _bookmarks
                                         .where((x) => x.id != b.id)
@@ -292,7 +801,11 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     );
   }
 
-  Future<void> _saveReadingBookmark(int surahNumber, int ayahNumber) async {
+  Future<void> _saveReadingBookmark(
+    int surahNumber,
+    int ayahNumber, {
+    int? pageToRecord,
+  }) async {
     setState(() {
       _lastReadSurah = surahNumber;
       _lastReadAyah = ayahNumber;
@@ -303,6 +816,18 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
       await prefs.setInt('quran_last_surah', surahNumber);
       await prefs.setInt('quran_last_ayah', ayahNumber);
     } catch (_) {}
+    if (pageToRecord != null && _autoRecordKhatmaOnPositionSave) {
+      final plan = _khatmaPlan;
+      final canRecord = plan != null && plan.isActive && !plan.isPaused;
+      if (canRecord) await _recordKhatmaPage(pageToRecord);
+      if (mounted) {
+        _showKhatmaReminderMessage(
+          canRecord
+              ? 'تم حفظ موضع القراءة. الصفحة تُسجل مرة واحدة فقط ضمن خطة الختمة.'
+              : 'تم حفظ موضع القراءة. لا يُسجل تقدم الختمة إلا أثناء خطة نشطة.',
+        );
+      }
+    }
   }
 
   Future<void> _saveSettingsPrefs() async {
@@ -846,6 +1371,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                     ],
                   ),
                 ),
+                _buildKhatmaCard(accent, palette),
                 _buildWirdCard(accent, palette),
                 Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -1484,6 +2010,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                   onPressed: () async {
                     await _saveReadingBookmark(surah.number, firstAyahNum);
                     await _markWirdPage(pageNum);
+                    await _recordKhatmaPage(pageNum);
                     if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                       backgroundColor: palette.cardColor,
@@ -1582,8 +2109,8 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                   onPressed: () => _showAyahTafsirModal(surah, ayah),
                 ),
                 IconButton(
-                  tooltip: _bookmarks.any(
-                          (b) => b.id == '${surah.number}:${ayah.number}')
+                  tooltip: _bookmarks
+                          .any((b) => b.id == '${surah.number}:${ayah.number}')
                       ? 'إزالة العلامة المرجعية'
                       : 'إضافة علامة مرجعية',
                   constraints:
@@ -1608,8 +2135,11 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                           ? Icons.bookmark_rounded
                           : Icons.bookmark_border_rounded,
                       color: isBookmarked ? accent : palette.textSecondary),
-                  onPressed: () =>
-                      _saveReadingBookmark(surah.number, ayah.number),
+                  onPressed: () => _saveReadingBookmark(
+                    surah.number,
+                    ayah.number,
+                    pageToRecord: ayah.page,
+                  ),
                 ),
                 IconButton(
                   tooltip: 'نسخ الآية',

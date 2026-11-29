@@ -8,6 +8,7 @@ import '../models/adhan_skin_catalog.dart';
 import '../models/font_catalog.dart';
 import '../models/prayer_alarm_preference.dart';
 import '../models/prayer_model.dart';
+import '../models/saved_prayer_location.dart';
 import '../providers/firdaws_user_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/reminder_preferences_provider.dart';
@@ -197,9 +198,78 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final city = await ManualCityPicker.show(
       context,
       selectedCityName: settings.cityName,
+      saveOnly: true,
     );
     if (!mounted || city == null) return;
-    settings.setManualLocation(city.latitude, city.longitude, city.name);
+    final added = await settings.savePresetCity(city);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(added
+              ? 'حُفظت ${city.name} دون تغيير المدينة النشطة.'
+              : 'هذه المدينة محفوظة بالفعل.'),
+        ),
+      );
+  }
+
+  Future<void> _saveCurrentLocation(SettingsProvider settings) async {
+    final added = await settings.saveCurrentLocation();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(added
+              ? 'حُفظت المدينة الحالية دون تغييرها.'
+              : 'المدينة غير مؤكدة أو محفوظة بالفعل.'),
+        ),
+      );
+  }
+
+  Future<void> _activateSavedLocation(
+    SettingsProvider settings,
+    String id,
+  ) async {
+    final activated = await settings.activateSavedLocation(id);
+    if (!mounted || !activated) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('تم تفعيل المدينة للحساب ومواعيد تنبيهات الصلاة.'),
+        ),
+      );
+  }
+
+  Future<void> _confirmDeleteSavedLocation(
+    SettingsProvider settings,
+    String id,
+    String name,
+  ) async {
+    final shouldDelete = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('حذف المدينة المحفوظة؟'),
+        content: Text(
+          'سيُحذف اختصار "$name" من قائمة السفر فقط. لن تتغير المدينة النشطة أو بيانات الموقع القديمة.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (shouldDelete == true) {
+      await settings.deleteSavedLocation(id);
+    }
   }
 
   Future<void> _showAdhanSkinGallery(SettingsProvider settings) async {
@@ -587,9 +657,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: Icons.location_on_outlined,
               title: settings.cityName,
               subtitle: settings.lastLocationStatus,
-              onTap: () => _showCityPicker(settings),
             ),
             _buildLocationStatus(context, settings),
+            if (settings.hasConfirmedLocation && settings.timeZoneId == null)
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 8),
+                child: Text(
+                  'لا تتوفر منطقة زمنية موثقة لهذا الموقع؛ ستُستخدم ساعة الجهاز وقد لا تطابق التوقيت المحلي للمدينة.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.tertiary,
+                    height: 1.45,
+                  ),
+                ),
+              ),
             if (settings.lastLocationError != null) ...[
               const SizedBox(height: 4),
               _buildLocationError(context, settings),
@@ -626,13 +706,138 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 OutlinedButton.icon(
                   onPressed: () => _showCityPicker(settings),
-                  icon: const Icon(Icons.search_rounded),
-                  label: const Text('اختيار مدينة'),
+                  icon: const Icon(Icons.bookmark_add_outlined),
+                  label: const Text('حفظ مدينة للسفر'),
                 ),
               ],
             ),
+            const SizedBox(height: 18),
+            const CalmDivider(),
+            const SizedBox(height: 10),
+            Text(
+              'مدن محفوظة للسفر',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'الحفظ لا يغيّر المدينة النشطة. فعّل مدينة واحدة لتُستخدم في الحساب والتنبيهات.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (settings.savedPrayerLocations.isEmpty)
+              Text(
+                'لم تُحفظ مدن بعد.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              )
+            else
+              for (final location in settings.savedPrayerLocations)
+                _buildSavedCityTile(context, settings, location),
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              onPressed: settings.hasConfirmedLocation &&
+                      settings.activeSavedLocationId == null
+                  ? () => _saveCurrentLocation(settings)
+                  : null,
+              icon: const Icon(Icons.bookmark_add_outlined),
+              label: const Text('حفظ المدينة الحالية'),
+            ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildSavedCityTile(
+    BuildContext context,
+    SettingsProvider settings,
+    SavedPrayerLocation location,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final active = settings.activeSavedLocationId == location.id;
+    final zoneCopy = location.timeZoneId == null
+        ? 'لا تتوفر منطقة زمنية موثقة؛ قد لا يطابق توقيت الجهاز توقيت المدينة.'
+        : 'المنطقة الزمنية: ${location.timeZoneId}';
+
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 8, 10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withOpacity(.45),
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(
+          color:
+              active ? scheme.primary.withOpacity(.42) : scheme.outlineVariant,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.location_city_outlined,
+                  size: 20, color: scheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  location.name,
+                  softWrap: true,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'حذف المدينة المحفوظة',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed: () => _confirmDeleteSavedLocation(
+                  settings,
+                  location.id,
+                  location.name,
+                ),
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 28, end: 8),
+            child: Text(
+              zoneCopy,
+              softWrap: true,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: location.timeZoneId == null
+                    ? scheme.tertiary
+                    : scheme.onSurfaceVariant,
+                height: 1.4,
+              ),
+            ),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: active
+                ? const Padding(
+                    padding: EdgeInsetsDirectional.only(start: 6, top: 4),
+                    child: Chip(
+                      avatar: Icon(Icons.check_rounded, size: 16),
+                      label: Text('المدينة النشطة'),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                : TextButton.icon(
+                    onPressed: () =>
+                        _activateSavedLocation(settings, location.id),
+                    icon: const Icon(Icons.radio_button_checked_rounded),
+                    label: const Text('تفعيل للحساب والتنبيهات'),
+                  ),
+          ),
+        ],
       ),
     );
   }

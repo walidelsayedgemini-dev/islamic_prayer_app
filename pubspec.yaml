@@ -40,6 +40,8 @@ dependencies:
   audioplayers: ^6.1.0
   http: ^1.2.2
   path_provider: ^2.1.4
+  # AES-256-GCM and PBKDF2-HMAC-SHA256 for optional local backup encryption
+  cryptography: ^2.7.0
 
   # رفع صورة الملف الشخصي من معرض الصور
   image_picker: ^1.2.4
@@ -47,6 +49,8 @@ dependencies:
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
   flutter_lints: ^3.0.0
   shared_preferences_platform_interface: ^2.4.2
