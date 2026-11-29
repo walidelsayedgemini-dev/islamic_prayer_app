@@ -646,50 +646,78 @@ class _SearchMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (showProgress) ...[
-                CircularProgressIndicator(color: scheme.primary),
-                const SizedBox(height: 18),
-              ] else ...[
-                Icon(icon, size: 42, color: scheme.primary),
-                const SizedBox(height: 14),
-              ],
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 7),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      height: 1.55,
-                    ),
-              ),
-              if (actionLabel != null && onAction != null) ...[
-                const SizedBox(height: 14),
-                OutlinedButton.icon(
-                  onPressed: onAction,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: Text(actionLabel!),
-                ),
-              ],
-            ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < 180;
+        final verticalPadding = compact ? 8.0 : 28.0;
+        final minContentHeight = constraints.hasBoundedHeight
+            ? (constraints.maxHeight - verticalPadding * 2)
+                .clamp(0.0, double.infinity)
+                .toDouble()
+            : 0.0;
+
+        return SingleChildScrollView(
+          padding: EdgeInsets.symmetric(
+            horizontal: 28,
+            vertical: verticalPadding,
           ),
-        ),
-      ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minContentHeight),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (showProgress)
+                      SizedBox.square(
+                        dimension: compact ? 24 : 40,
+                        child: CircularProgressIndicator(
+                          color: scheme.primary,
+                          strokeWidth: compact ? 2 : 3,
+                        ),
+                      )
+                    else
+                      Icon(
+                        icon,
+                        size: compact ? 24 : 42,
+                        color: scheme.primary,
+                      ),
+                    SizedBox(height: compact ? 4 : 14),
+                    Text(
+                      title,
+                      textAlign: TextAlign.center,
+                      style: (compact
+                              ? Theme.of(context).textTheme.titleSmall
+                              : Theme.of(context).textTheme.titleMedium)
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    if (!compact) ...[
+                      const SizedBox(height: 7),
+                      Text(
+                        message,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              height: 1.55,
+                            ),
+                      ),
+                    ],
+                    if (actionLabel != null && onAction != null) ...[
+                      SizedBox(height: compact ? 8 : 14),
+                      OutlinedButton.icon(
+                        onPressed: onAction,
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: Text(actionLabel!),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
