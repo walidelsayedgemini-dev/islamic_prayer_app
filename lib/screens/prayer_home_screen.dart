@@ -596,6 +596,25 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
     );
   }
 
+  IconData _prayerIcon(String name) {
+    switch (name) {
+      case 'الفجر':
+        return Icons.nights_stay_outlined;
+      case 'الشروق':
+        return Icons.wb_sunny_outlined;
+      case 'الظهر':
+        return Icons.light_mode_outlined;
+      case 'العصر':
+        return Icons.wb_sunny_rounded;
+      case 'المغرب':
+        return Icons.nightlight_round;
+      case 'العشاء':
+        return Icons.dark_mode_outlined;
+      default:
+        return Icons.schedule_rounded;
+    }
+  }
+
   Widget _buildScheduleRow({
     required ThemeData theme,
     required String name,
@@ -616,6 +635,16 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
                 ? 'سبق موعدها'
                 : null;
     final radius = BorderRadius.circular(FirdawsRadius.control);
+    final iconBackground = isUpcoming
+        ? scheme.primary
+        : highlighted
+            ? scheme.primaryContainer
+            : scheme.surfaceContainerHigh;
+    final iconForeground = isUpcoming
+        ? scheme.onPrimary
+        : highlighted
+            ? scheme.onPrimaryContainer
+            : scheme.onSurfaceVariant;
 
     return Column(
       children: [
@@ -628,8 +657,8 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
               duration: MediaQuery.of(context).disableAnimations
                   ? Duration.zero
                   : const Duration(milliseconds: 180),
-              constraints: const BoxConstraints(minHeight: 56),
-              padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 8),
+              constraints: const BoxConstraints(minHeight: 66),
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 9, 12, 9),
               decoration: BoxDecoration(
                 color: isUpcoming
                     ? scheme.primary.withOpacity(.105)
@@ -648,17 +677,50 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: 3,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: highlighted
-                          ? scheme.primary
-                          : scheme.outlineVariant.withOpacity(.75),
-                      borderRadius: BorderRadius.circular(4),
+                  ExcludeSemantics(
+                    child: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: isUpcoming ? null : iconBackground,
+                        gradient: isUpcoming
+                            ? LinearGradient(
+                                begin: AlignmentDirectional.topStart,
+                                end: AlignmentDirectional.bottomEnd,
+                                colors: [
+                                  scheme.primary,
+                                  Color.lerp(
+                                    scheme.primary,
+                                    scheme.onPrimary,
+                                    .12,
+                                  )!,
+                                ],
+                              )
+                            : null,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: scheme.primary.withOpacity(
+                            highlighted ? .18 : .08,
+                          ),
+                        ),
+                        boxShadow: isUpcoming
+                            ? [
+                                BoxShadow(
+                                  color: scheme.primary.withOpacity(.16),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ]
+                            : const [],
+                      ),
+                      child: Icon(
+                        _prayerIcon(name),
+                        color: iconForeground,
+                        size: 20,
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 11),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -668,30 +730,66 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
                           name,
                           softWrap: true,
                           style: theme.textTheme.titleSmall?.copyWith(
+                            color: isPast && !highlighted
+                                ? scheme.onSurfaceVariant
+                                : scheme.onSurface,
                             fontWeight:
                                 highlighted ? FontWeight.w700 : FontWeight.w600,
                           ),
                         ),
                         if (status != null) ...[
-                          const SizedBox(height: 1),
-                          Text(
-                            status,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w700,
+                          const SizedBox(height: 4),
+                          Container(
+                            padding: const EdgeInsetsDirectional.fromSTEB(
+                              8,
+                              2,
+                              8,
+                              2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: highlighted
+                                  ? scheme.primaryContainer
+                                  : scheme.surfaceContainerHigh,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              status,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: highlighted
+                                    ? scheme.onPrimaryContainer
+                                    : scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ],
                       ],
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Text(
-                    _formatTime(time),
-                    textDirection: TextDirection.ltr,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: highlighted ? scheme.primary : null,
-                      fontWeight: FontWeight.w700,
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsetsDirectional.fromSTEB(10, 7, 10, 7),
+                    decoration: BoxDecoration(
+                      color: highlighted
+                          ? scheme.primaryContainer
+                          : scheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: highlighted
+                            ? scheme.primary.withOpacity(.12)
+                            : scheme.outlineVariant.withOpacity(.55),
+                      ),
+                    ),
+                    child: Text(
+                      _formatTime(time),
+                      textDirection: TextDirection.ltr,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: highlighted
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurface,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: .15,
+                      ),
                     ),
                   ),
                 ],
@@ -701,7 +799,7 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
         ),
         if (!isLast)
           Padding(
-            padding: const EdgeInsetsDirectional.only(start: 28),
+            padding: const EdgeInsetsDirectional.only(start: 64),
             child: Divider(
               height: 1,
               thickness: 1,
@@ -1151,24 +1249,22 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
                     height: 1.2,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  cityName,
-                  softWrap: true,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 7,
+                  runSpacing: 6,
+                  children: [
+                    _DashboardMetaChip(
+                      icon: Icons.location_on_outlined,
+                      label: cityName,
+                    ),
+                    _DashboardMetaChip(
+                      icon: Icons.calendar_month_rounded,
+                      label: dateLabel,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  dateLabel,
-                  softWrap: true,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    height: 1.4,
-                  ),
-                ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 Semantics(
                   label: 'التاريخ الهجري: $hijriLabel',
                   excludeSemantics: true,
@@ -1450,6 +1546,54 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DashboardMetaChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _DashboardMetaChip({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final maxWidth = MediaQuery.sizeOf(context).width < 420 ? 210.0 : 320.0;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: scheme.outlineVariant.withOpacity(.62)),
+        ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(10, 6, 11, 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(
+                child: Icon(icon, size: 15, color: scheme.primary),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

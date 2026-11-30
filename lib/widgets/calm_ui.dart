@@ -133,18 +133,11 @@ class _CalmEditorialHeader extends StatelessWidget {
                 child: _calmGardenImage(scenery, theme),
               ),
             ),
-            const Positioned.fill(
+            Positioned.fill(
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: AlignmentDirectional.topStart,
-                    end: AlignmentDirectional.bottomEnd,
-                    colors: [
-                      Color(0xB806231C),
-                      Color(0xE60B3027),
-                      Color(0xF00A241D),
-                    ],
-                  ),
+                  gradient:
+                      FirdawsVisuals.scenicScrim(theme.colorScheme.primary),
                 ),
               ),
             ),

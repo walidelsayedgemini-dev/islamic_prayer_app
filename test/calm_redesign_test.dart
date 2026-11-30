@@ -115,6 +115,19 @@ void main() {
     expect(nightAccents, hasLength(56));
   });
 
+  test('Scenic photo scrims follow the accent and preserve white-text contrast',
+      () {
+    final green = FirdawsVisuals.scenicScrim(const Color(0xFF17745E));
+    final pale = FirdawsVisuals.scenicScrim(const Color(0xFFF2EDE8));
+    expect(green.colors, isNot(pale.colors));
+    for (final color in [...green.colors, ...pale.colors]) {
+      expect(
+        contrast(Colors.white, Color.alphaBlend(color, Colors.white)),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+  });
+
   final screens = <String, Widget>{
     'today': const PrayerHomeScreen(),
     'qibla': const QiblaScreen(),
@@ -150,6 +163,8 @@ void main() {
     expect(find.text('الصلاة القادمة'), findsOneWidget);
     expect(find.text('مواقيت الصلاة اليوم'), findsOneWidget);
     expect(find.text('مسارات أخرى لليوم'), findsOneWidget);
+    expect(find.byIcon(Icons.location_on_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.calendar_month_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());

@@ -53,18 +53,10 @@ class ParadiseHero extends StatelessWidget {
               child: _paradiseHeroImage(asset, theme),
             ),
           ),
-          const Positioned.fill(
+          Positioned.fill(
             child: DecoratedBox(
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: AlignmentDirectional.topStart,
-                  end: AlignmentDirectional.bottomEnd,
-                  colors: [
-                    Color(0xB608231B),
-                    Color(0xD4092A21),
-                    Color(0xF00A211B),
-                  ],
-                ),
+                gradient: FirdawsVisuals.scenicScrim(theme.colorScheme.primary),
               ),
             ),
           ),
@@ -371,7 +363,7 @@ class ParadiseSection extends StatelessWidget {
               width: 4,
               height: 27,
               decoration: BoxDecoration(
-                color: const Color(0xFFB99C64),
+                color: theme.colorScheme.primary,
                 borderRadius: BorderRadius.circular(4),
               ),
             ),

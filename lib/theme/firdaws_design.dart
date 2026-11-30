@@ -35,3 +35,24 @@ abstract final class FirdawsRadius {
   static const double card = 20;
   static const double sheet = 24;
 }
+
+abstract final class FirdawsVisuals {
+  static LinearGradient scenicScrim(Color accent) {
+    Color tone(double tint, double opacity) => Color.lerp(
+          const Color(0xFF030A07),
+          accent,
+          tint,
+        )!
+            .withOpacity(opacity);
+
+    return LinearGradient(
+      begin: AlignmentDirectional.topStart,
+      end: AlignmentDirectional.bottomEnd,
+      colors: [
+        tone(.26, .80),
+        tone(.18, .89),
+        tone(.12, .96),
+      ],
+    );
+  }
+}

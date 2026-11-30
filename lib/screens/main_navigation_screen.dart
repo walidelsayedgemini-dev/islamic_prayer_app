@@ -218,19 +218,26 @@ class FirdawsBottomNavigation extends StatelessWidget {
         indices.contains(selectedIndex) ? selectedIndex : 8;
     return SafeArea(
       top: false,
+      minimum: const EdgeInsets.fromLTRB(12, 0, 12, 8),
       child: Material(
-        color: scheme.surface,
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(26),
         child: Container(
-          padding: const EdgeInsetsDirectional.fromSTEB(8, 5, 8, 6),
+          padding: const EdgeInsetsDirectional.fromSTEB(7, 5, 7, 6),
           decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(color: scheme.outlineVariant.withOpacity(.72)),
-            ),
+            color: scheme.surface,
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: scheme.outlineVariant.withOpacity(.82)),
             boxShadow: [
               BoxShadow(
-                color: scheme.primary.withOpacity(.035),
-                blurRadius: 12,
-                offset: const Offset(0, -3),
+                color: scheme.primary.withOpacity(.10),
+                blurRadius: 22,
+                offset: const Offset(0, 7),
+              ),
+              BoxShadow(
+                color: scheme.outlineVariant.withOpacity(.18),
+                blurRadius: 5,
+                offset: const Offset(0, 2),
               ),
             ],
           ),
@@ -281,7 +288,8 @@ class _BottomDestinationButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final foreground = selected ? scheme.primary : scheme.onSurfaceVariant;
+    final foreground =
+        selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
     return Semantics(
       key: ValueKey('bottom-navigation-${destination.index}'),
       button: true,
