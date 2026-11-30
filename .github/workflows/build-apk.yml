@@ -205,6 +205,7 @@ jobs:
 
       - name: Run Android Emulator smoke and performance probe
         uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 30
         with:
           api-level: 35
           arch: x86_64
@@ -216,7 +217,7 @@ jobs:
             while (( attempt <= 2 )); do
               log="artifacts/android-diagnostics/performance-smoke-attempt-${attempt}.log"
               echo "Running emulator integration smoke (attempt ${attempt}/2)."
-              if flutter test integration_test/performance_smoke_test.dart -d emulator-5554 >"$log" 2>&1; then
+              if timeout --signal=TERM --kill-after=10s 10m flutter test integration_test/performance_smoke_test.dart -d emulator-5554 >"$log" 2>&1; then
                 cat "$log"
                 exit 0
               else
@@ -253,12 +254,16 @@ jobs:
             echo "ANDROID_HOME: ${ANDROID_HOME:-unset}"
             echo
             echo "--- Flutter doctor ---"
-            flutter doctor -v
+            timeout --signal=TERM --kill-after=5s 30s flutter doctor -v
+            echo "flutter_doctor_exit=$?"
           } > artifacts/android-diagnostics/environment.txt 2>&1
-          adb devices -l > artifacts/android-diagnostics/adb-devices.txt 2>&1
-          adb logcat -d -v threadtime > artifacts/android-diagnostics/logcat.txt 2>&1
+          timeout --signal=TERM --kill-after=5s 10s adb devices -l > artifacts/android-diagnostics/adb-devices.txt 2>&1
+          echo "adb_devices_exit=$?" >> artifacts/android-diagnostics/adb-devices.txt
+          timeout --signal=TERM --kill-after=5s 30s adb logcat -d -v threadtime > artifacts/android-diagnostics/logcat.txt 2>&1
+          echo "adb_logcat_exit=$?" >> artifacts/android-diagnostics/logcat.txt
           if command -v emulator >/dev/null 2>&1; then
-            emulator -version > artifacts/android-diagnostics/emulator-version.txt 2>&1
+            timeout --signal=TERM --kill-after=5s 10s emulator -version > artifacts/android-diagnostics/emulator-version.txt 2>&1
+            echo "emulator_version_exit=$?" >> artifacts/android-diagnostics/emulator-version.txt
           fi
 
       - name: Upload Android emulator diagnostics
