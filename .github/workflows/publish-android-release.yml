@@ -1,0 +1,251 @@
+name: Publish Android Release to GitHub Releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag matching pubspec.yaml, for example v1.0.5'
+        required: true
+        type: string
+      confirm_publication:
+        description: 'Type PUBLISH to create a public GitHub Release'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-android-release
+  cancel-in-progress: false
+
+jobs:
+  publish_android_release:
+    name: Build, sign, and publish Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout selected ref
+        uses: actions/checkout@v4
+
+      - name: Validate branch, confirmation, version, policy, and unused release tag
+        id: validate
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          CONFIRMATION: ${{ inputs.confirm_publication }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Releases must be published from the current main branch." >&2
+            exit 1
+          fi
+          if [[ "$CONFIRMATION" != "PUBLISH" ]]; then
+            echo 'Type exactly PUBLISH to authorize a public release.' >&2
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          version_text = Path('pubspec.yaml').read_text(encoding='utf-8')
+          match = re.search(r'(?m)^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$', version_text)
+          if match is None:
+              raise SystemExit('Expected pubspec version in MAJOR.MINOR.PATCH+BUILD form.')
+          app_version, build_text = match.groups()
+          build_number = int(build_text)
+          tag = os.environ['RELEASE_TAG'].strip()
+          if tag != f'v{app_version}':
+              raise SystemExit(f'Release tag must be v{app_version}; received {tag!r}.')
+
+          policy = json.loads(Path('app_update.json').read_text(encoding='utf-8'))
+          current_version = policy.get('latestVersion')
+          current_build = policy.get('latestBuildNumber')
+          if not isinstance(current_version, str) or not isinstance(current_build, int):
+              raise SystemExit('app_update.json has an invalid current release policy.')
+          if re.fullmatch(r'\d+\.\d+\.\d+', current_version) is None:
+              raise SystemExit('The update policy version must be numeric MAJOR.MINOR.PATCH.')
+          current_key = (tuple(int(part) for part in current_version.split('.')), current_build)
+          candidate_key = (tuple(int(part) for part in app_version.split('.')), build_number)
+          if candidate_key <= current_key:
+              raise SystemExit('The candidate must be newer than app_update.json before publishing.')
+
+          existing_tag = subprocess.run(
+              ['git', 'ls-remote', '--tags', 'origin', f'refs/tags/{tag}'],
+              check=True, capture_output=True, text=True,
+          ).stdout.strip()
+          if existing_tag:
+              raise SystemExit(f'Tag {tag} already exists; refusing to replace a release.')
+
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write(f'app_version={app_version}\n')
+              output.write(f'build_number={build_number}\n')
+          PY
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "A GitHub Release for $RELEASE_TAG already exists; refusing to replace it." >&2
+            exit 1
+          fi
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: Accept Android SDK licenses and ensure SDK 36
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_HOME:-}" || ! -d "$ANDROID_HOME" ]]; then
+            echo "ANDROID_HOME is unset or does not point to an installed Android SDK." >&2
+            exit 1
+          fi
+
+          sdkmanager="$(command -v sdkmanager || true)"
+          if [[ -z "$sdkmanager" ]]; then
+            sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          fi
+          if [[ -z "$sdkmanager" || ! -x "$sdkmanager" ]]; then
+            echo "Android SDK setup failed: sdkmanager was not found under ANDROID_HOME/cmdline-tools." >&2
+            exit 1
+          fi
+
+          set +e
+          yes | "$sdkmanager" --licenses >/dev/null
+          sdkmanager_status=${PIPESTATUS[1]}
+          set -e
+          if (( sdkmanager_status != 0 )); then
+            echo "Android SDK setup failed while accepting licenses (sdkmanager exit $sdkmanager_status)." >&2
+            exit "$sdkmanager_status"
+          fi
+          "$sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Get locked Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Require and prepare the existing Android signing key
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.FIRDAWS_ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.FIRDAWS_ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.FIRDAWS_ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.FIRDAWS_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_STORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "Missing required repository Actions secret: FIRDAWS_${name}" >&2
+              exit 1
+            fi
+          done
+          keystore_path="$RUNNER_TEMP/firdaws-upload-key.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          if [[ ! -s "$keystore_path" ]]; then
+            echo 'The configured Android keystore decoded to an empty file.' >&2
+            exit 1
+          fi
+          chmod 600 "$keystore_path"
+          echo "keystore_path=$keystore_path" >> "$GITHUB_OUTPUT"
+
+      - name: Build signed universal APK
+        env:
+          FIRDAWS_STORE_RELEASE: 'true'
+          FIRDAWS_ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          FIRDAWS_ANDROID_STORE_PASSWORD: ${{ secrets.FIRDAWS_ANDROID_STORE_PASSWORD }}
+          FIRDAWS_ANDROID_KEY_ALIAS: ${{ secrets.FIRDAWS_ANDROID_KEY_ALIAS }}
+          FIRDAWS_ANDROID_KEY_PASSWORD: ${{ secrets.FIRDAWS_ANDROID_KEY_PASSWORD }}
+        run: flutter build apk --release
+
+      - name: Verify APK signature and create checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk='build/app/outputs/flutter-apk/app-release.apk'
+          test -s "$apk"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
+          if [[ -z "$apksigner" || ! -x "$apksigner" ]]; then
+            echo 'Android apksigner was not found; refusing to publish an unverified APK.' >&2
+            exit 1
+          fi
+          "$apksigner" verify --verbose "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+
+      - name: Confirm main has not moved before public release
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [[ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]]; then
+            echo 'main advanced while this release was building; refusing to publish from a stale commit.' >&2
+            exit 1
+          fi
+
+      - name: Publish signed APK and checksum to GitHub Releases
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          APP_VERSION: ${{ steps.validate.outputs.app_version }}
+          BUILD_NUMBER: ${{ steps.validate.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          apk='build/app/outputs/flutter-apk/app-release.apk'
+          gh release create "$RELEASE_TAG" \
+            "$apk#firdaws-${APP_VERSION}.apk" \
+            "$apk.sha256#firdaws-${APP_VERSION}.apk.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "الفردوس ${APP_VERSION} (${BUILD_NUMBER})" \
+            --generate-notes \
+            --target "$GITHUB_SHA"
+
+      - name: Advance mandatory-update policy after the release is public
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          APP_VERSION: ${{ steps.validate.outputs.app_version }}
+          BUILD_NUMBER: ${{ steps.validate.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          policy_path = Path('app_update.json')
+          policy = json.loads(policy_path.read_text(encoding='utf-8'))
+          policy['latestVersion'] = os.environ['APP_VERSION']
+          policy['latestBuildNumber'] = int(os.environ['BUILD_NUMBER'])
+          policy['updateUrl'] = (
+              f"https://github.com/{os.environ['GITHUB_REPOSITORY']}"
+              f"/releases/tag/{os.environ['RELEASE_TAG']}"
+          )
+          policy_path.write_text(
+              json.dumps(policy, ensure_ascii=False, indent=2) + '\n',
+              encoding='utf-8',
+          )
+          PY
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add app_update.json
+          git diff --cached --check
+          git commit -m "chore: require Firdaws ${APP_VERSION}+${BUILD_NUMBER}"
+          git push origin HEAD:main
+
+      - name: Remove temporary signing key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/firdaws-upload-key.jks"

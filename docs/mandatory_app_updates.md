@@ -6,9 +6,10 @@ The check sends no account or device details. It downloads only the public polic
 
 ## Publishing each required update
 
-1. Increment `version` in `pubspec.yaml` (for example, `1.0.5+6`) and build the release.
-2. Sign Android releases with the same persistent upload/release key used for previous installs. The debug-key APK produced by CI is for validation only and must never be published as an update. Publish the release asset first so the update link is usable.
-3. After the signed release is available, change `latestVersion`, `latestBuildNumber`, and `updateUrl` in the root `app_update.json` to that release, then push the policy change to `main`. Old app builds that already contain the update checker will then be required to update.
-4. If the app moves to Google Play or the App Store, change `updateUrl` to the official store listing before advancing the policy.
+1. Increment `version` in `pubspec.yaml` (the current Android release candidate is `1.0.5+6`).
+2. Sign Android releases with the same persistent upload/release key used for previous installs. Never publish the debug-key APK produced by normal CI. Configure the four `FIRDAWS_ANDROID_*` repository Actions secrets described in [the Android release-channel guide](android_release_channel.md).
+3. From `main`, manually run **Publish Android Release to GitHub Releases**, enter the matching tag (for example, `v1.0.5`), and type `PUBLISH`. The workflow verifies and publishes the signed APK before advancing `app_update.json` to the new version and release URL.
+4. If the release publishes but the policy commit fails, confirm the APK is present first, then update `latestVersion`, `latestBuildNumber`, and `updateUrl` in the root `app_update.json` and push the policy change to `main`.
+5. If the app moves to Google Play or the App Store, change `updateUrl` to the official store listing before advancing the policy; those store distribution and signing setups are not included in the GitHub APK workflow.
 
-The current policy matches `1.0.4+5`, so it does not block that build. The repository currently has no published GitHub Releases or store listing; GitHub Releases is only the configured default destination. App versions built before this mandatory-check code cannot be forced to update retroactively because they do not contain the checker; users must adopt the first build that includes it once through the normal distribution channel. Subsequent releases can be enforced by advancing the policy as described above.
+The current policy still matches `1.0.4+5`, so it does not block that build. The repository has no published GitHub Releases or store listing yet. App versions built before the mandatory-check code cannot be forced to update retroactively because they do not contain the checker; users must adopt the first build that includes it through the normal distribution channel. Subsequent releases can be enforced by advancing the policy after a usable signed package is public.
