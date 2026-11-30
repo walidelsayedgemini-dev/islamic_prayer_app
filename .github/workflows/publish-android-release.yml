@@ -13,6 +13,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -30,6 +31,18 @@ jobs:
     steps:
       - name: Checkout selected ref
         uses: actions/checkout@v4
+
+      - name: Require successful Mobile CI for this exact main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          successful_main_shas="$(gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/build-apk.yml/runs?head_sha=${GITHUB_SHA}&status=completed&per_page=100" \
+            --jq '.workflow_runs[] | select(.head_branch == "main" and .conclusion == "success") | .head_sha')"
+          if ! grep -Fxq "$GITHUB_SHA" <<< "$successful_main_shas"; then
+            echo "No successful Mobile CI run was found for main commit ${GITHUB_SHA}; refusing to publish." >&2
+            exit 1
+          fi
 
       - name: Validate branch, confirmation, version, policy, and unused release tag
         id: validate
