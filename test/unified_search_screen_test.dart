@@ -67,4 +67,33 @@ void main() {
     expect(find.text('ابدأ البحث'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('compact idle search state avoids overflow with keyboard inset',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            viewInsets: const EdgeInsets.only(bottom: 320),
+          ),
+          child: child!,
+        ),
+        home: const UnifiedSearchScreen(),
+      ),
+    );
+    expect(find.byKey(const ValueKey('unified-search-idle')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    const searchField = ValueKey('unified-search-field');
+    await tester.enterText(find.byKey(searchField), 'abc');
+    await tester.pump();
+    await tester.tap(find.byTooltip('مسح البحث'));
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('unified-search-idle')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
