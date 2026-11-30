@@ -46,6 +46,7 @@ dependencies:
   # رفع صورة الملف الشخصي من معرض الصور
   image_picker: ^1.2.4
   url_launcher: ^6.3.3
+  package_info_plus: ^10.2.2
 
 dev_dependencies:
   flutter_test:

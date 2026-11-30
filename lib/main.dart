@@ -20,6 +20,8 @@ import 'models/prayer_model.dart';
 import 'screens/adhan_alarm_screen.dart';
 import 'screens/main_navigation_screen.dart';
 import 'screens/prayer_setup_screen.dart';
+import 'screens/required_app_update_screen.dart';
+import 'services/app_update_service.dart';
 import 'services/firdaws_native_service.dart';
 import 'services/notification_service.dart';
 import 'theme/comfort_theme.dart';
@@ -29,6 +31,21 @@ import 'widgets/calm_page_transition.dart';
 final GlobalKey<NavigatorState> firdawsNavigatorKey =
     GlobalKey<NavigatorState>();
 final ValueNotifier<bool> firdawsBootReadyNotifier = ValueNotifier<bool>(false);
+final ValueNotifier<AppUpdateStatus?> firdawsAppUpdateStatusNotifier =
+    ValueNotifier<AppUpdateStatus?>(null);
+final AppUpdateService _appUpdateService = AppUpdateService();
+bool _appUpdateCheckInFlight = false;
+
+Future<void> _checkForRequiredAppUpdate() async {
+  if (_appUpdateCheckInFlight) return;
+  _appUpdateCheckInFlight = true;
+  try {
+    firdawsAppUpdateStatusNotifier.value =
+        await _appUpdateService.checkForUpdate();
+  } finally {
+    _appUpdateCheckInFlight = false;
+  }
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -71,6 +88,7 @@ void main() async {
       child: const IslamicPrayerApp(),
     ),
   );
+  unawaited(_checkForRequiredAppUpdate());
 
   // تأجيل التهيئة المتزامنة، ومنها تحميل قاعدة المناطق الزمنية، إلى ما بعد أول إطار.
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -161,6 +179,7 @@ class _IslamicPrayerAppState extends State<IslamicPrayerApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_checkForRequiredAppUpdate());
       _syncNativeState();
       _checkForegroundPrayerArrival();
       try {
@@ -408,19 +427,32 @@ class _IslamicPrayerAppState extends State<IslamicPrayerApp>
               child: child ?? const SizedBox.shrink(),
             );
           },
-          home: Consumer<SettingsProvider>(
-            builder: (context, firstRunSettings, _) {
-              if (!firstRunSettings.isInitialized) {
+          home: ValueListenableBuilder<AppUpdateStatus?>(
+            valueListenable: firdawsAppUpdateStatusNotifier,
+            builder: (context, updateStatus, _) {
+              if (updateStatus == null) {
                 return const Scaffold(
                   body: Center(child: CircularProgressIndicator()),
                 );
               }
-              if (firstRunSettings.shouldShowFirstRunSetup) {
-                return const PrayerSetupScreen();
+              if (updateStatus.updateRequired) {
+                return RequiredAppUpdateScreen(status: updateStatus);
               }
-              return InAppReminderHost(
-                onNavigate: (index) => FirdawsNavBridge.jumpTo(index),
-                child: const MainNavigationScreen(),
+              return Consumer<SettingsProvider>(
+                builder: (context, firstRunSettings, _) {
+                  if (!firstRunSettings.isInitialized) {
+                    return const Scaffold(
+                      body: Center(child: CircularProgressIndicator()),
+                    );
+                  }
+                  if (firstRunSettings.shouldShowFirstRunSetup) {
+                    return const PrayerSetupScreen();
+                  }
+                  return InAppReminderHost(
+                    onNavigate: (index) => FirdawsNavBridge.jumpTo(index),
+                    child: const MainNavigationScreen(),
+                  );
+                },
               );
             },
           ),
