@@ -11,10 +11,17 @@ import org.json.JSONObject
 object AdhanAlarmScheduler {
     private const val PREFS_NAME = "firdaws_adhan_scheduler_prefs"
     private const val KEY_ALARMS_JSON = "saved_prayer_alarms_json"
-    private const val MAX_ALARMS = 15
+    private const val KEY_LAST_PLACED_COUNT = "last_placed_prayer_alarm_count"
+    private const val KEY_LAST_PLACED_EXACT_COUNT = "last_placed_prayer_alarm_exact_count"
+    private const val KEY_LAST_PLACED_INEXACT_COUNT = "last_placed_prayer_alarm_inexact_count"
+    private const val MAX_ALARMS = 35
+    private const val LEGACY_ALARM_REQUEST_CODE_START = 101
+    private const val LEGACY_SHOW_REQUEST_CODE_START = 501
+    private const val LEGACY_ALARM_CAPACITY = 35
     private const val TEST_ALARM_REQUEST_CODE = 15001
 
     private data class ScheduledAlarm(
+        val alarmId: Int,
         val triggerAtMillis: Long,
         val voiceId: String,
         val prayerName: String,
@@ -23,10 +30,39 @@ object AdhanAlarmScheduler {
         val inputOrder: Int
     )
 
-    fun saveAndSchedule(context: Context, alarms: List<Map<String, Any>>) {
+    private data class PlacementSummary(
+        val storedFutureCount: Int,
+        val lastPlacedCount: Int,
+        val lastPlacedExactCount: Int,
+        val lastPlacedInexactCount: Int,
+    ) {
+        fun toMap(): Map<String, Any> = mapOf(
+            "scheduledCount" to storedFutureCount,
+            "storedFutureCount" to storedFutureCount,
+            "lastPlacedCount" to lastPlacedCount,
+            "lastPlacedExactCount" to lastPlacedExactCount,
+            "lastPlacedInexactCount" to lastPlacedInexactCount,
+            "lastPlacementExact" to
+                (lastPlacedCount > 0 &&
+                    storedFutureCount == lastPlacedCount &&
+                    lastPlacedExactCount == lastPlacedCount),
+            "lastPlacementUsesInexactFallback" to (lastPlacedInexactCount > 0),
+        )
+    }
+
+    fun saveAndSchedule(context: Context, alarms: List<Map<String, Any>>): Map<String, Any> {
+        val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val oldJson = preferences.getString(KEY_ALARMS_JSON, null)
+        val previous = oldJson?.let(::parseAlarms).orEmpty()
+        cancelAlarmIntents(context, previous)
+        cancelLegacyAlarmIntents(context)
+
         val parsed = alarms.mapIndexedNotNull { index, alarm ->
             val triggerMillis = (alarm["triggerAtMillis"] as? Number)?.toLong() ?: return@mapIndexedNotNull null
             ScheduledAlarm(
+                alarmId = ((alarm["alarmId"] as? Number)?.toLong()
+                    ?.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+                    ?.toInt()) ?: (100_000 + index),
                 triggerAtMillis = triggerMillis,
                 voiceId = alarm["voiceId"] as? String ?: "madinah",
                 prayerName = alarm["prayerName"] as? String ?: "صلاة الفرض",
@@ -37,12 +73,11 @@ object AdhanAlarmScheduler {
             )
         }
         val normalized = normalizeAlarms(parsed)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        preferences.edit()
             .putString(KEY_ALARMS_JSON, encodeAlarms(normalized).toString())
             .apply()
 
-        rescheduleFromStorage(context)
+        return placeAlarms(context, normalized).toMap()
     }
 
     fun scheduleTestAlarm(
@@ -124,45 +159,59 @@ object AdhanAlarmScheduler {
         }
     }
 
-    fun rescheduleFromStorage(context: Context): Int {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        // إلغاء المعرفات السابقة 101..115 مع إبقاء أرقام الطلبات الثابتة.
-        for (req in 101 until (101 + MAX_ALARMS)) {
-            val cancelIntent = Intent(context, AdhanAlarmReceiver::class.java)
-            val pi = PendingIntent.getBroadcast(
-                context,
-                req,
-                cancelIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            am.cancel(pi)
-        }
+    fun rescheduleFromStorage(context: Context): Map<String, Any> {
+        val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rawJson = preferences.getString(KEY_ALARMS_JSON, null)
+        val alarms = normalizeAlarms(rawJson?.let { parseAlarms(it) }.orEmpty())
+        cancelAlarmIntents(context, alarms)
+        cancelLegacyAlarmIntents(context)
+        preferences.edit()
+            .putString(KEY_ALARMS_JSON, encodeAlarms(alarms).toString())
+            .apply()
+        return placeAlarms(context, alarms).toMap()
+    }
 
-        val rawJson = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_ALARMS_JSON, null) ?: return 0
-        val alarms = normalizeAlarms(parseAlarms(rawJson))
+    fun getPlacementDiagnostics(context: Context): Map<String, Any> {
+        val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rawJson = preferences.getString(KEY_ALARMS_JSON, null)
+        val storedFutureCount = normalizeAlarms(
+            rawJson?.let { parseAlarms(it) }.orEmpty(),
+        ).count { it.triggerAtMillis > System.currentTimeMillis() }
+        return PlacementSummary(
+            storedFutureCount = storedFutureCount,
+            lastPlacedCount = preferences.getInt(KEY_LAST_PLACED_COUNT, 0),
+            lastPlacedExactCount = preferences.getInt(KEY_LAST_PLACED_EXACT_COUNT, 0),
+            lastPlacedInexactCount = preferences.getInt(KEY_LAST_PLACED_INEXACT_COUNT, 0),
+        ).toMap()
+    }
+
+    private fun placeAlarms(
+        context: Context,
+        alarms: List<ScheduledAlarm>,
+    ): PlacementSummary {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val now = System.currentTimeMillis()
-        var scheduledCount = 0
+        val storedFutureCount = alarms.count { it.triggerAtMillis > now }
+        var exactCount = 0
+        var inexactCount = 0
 
         for (alarm in alarms) {
-            if (scheduledCount >= MAX_ALARMS) break
             val triggerMillis = alarm.triggerAtMillis
             if (triggerMillis <= now) continue
+
             val voiceId = alarm.voiceId
             val prayerName = alarm.prayerName
-
             val receiverIntent = Intent(context, AdhanAlarmReceiver::class.java).apply {
                 putExtra(AdhanPlaybackService.EXTRA_VOICE_ID, voiceId)
                 putExtra(AdhanPlaybackService.EXTRA_PRAYER_NAME, prayerName)
                 putExtra(AdhanPlaybackService.EXTRA_MODE, alarm.mode)
                 putExtra(AdhanPlaybackService.EXTRA_VOLUME_PERCENT, alarm.volumePercent)
             }
-            val reqCode = 101 + scheduledCount
-            val pi = PendingIntent.getBroadcast(
+            val receiverPendingIntent = PendingIntent.getBroadcast(
                 context,
-                reqCode,
+                alarm.alarmId,
                 receiverIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
             val showIntent = Intent(context, MainActivity::class.java).apply {
@@ -172,66 +221,150 @@ object AdhanAlarmScheduler {
                 putExtra("prayer_name", prayerName)
                 putExtra("volume_percent", alarm.volumePercent)
             }
-            val showPending = PendingIntent.getActivity(
+            val showPendingIntent = PendingIntent.getActivity(
                 context,
-                501 + scheduledCount,
+                alarm.alarmId,
                 showIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
+            var exactPlacement = false
             var placed = false
-            // AlarmClock هو الخيار الأقوى لتجاوز Doze وقيود البطارية.
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
-                    if (canExact) {
-                        val info = AlarmManager.AlarmClockInfo(triggerMillis, showPending)
-                        am.setAlarmClock(info, pi)
-                        placed = true
-                    }
+                val canScheduleExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    alarmManager.canScheduleExactAlarms()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && canScheduleExact) {
+                    alarmManager.setAlarmClock(
+                        AlarmManager.AlarmClockInfo(triggerMillis, showPendingIntent),
+                        receiverPendingIntent,
+                    )
+                    placed = true
+                    exactPlacement = true
                 }
             } catch (_: Exception) {}
 
             if (!placed) {
                 try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am.canScheduleExactAlarms()) {
-                        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+                    val canScheduleExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                        alarmManager.canScheduleExactAlarms()
+                    if (canScheduleExact) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            alarmManager.setExactAndAllowWhileIdle(
+                                AlarmManager.RTC_WAKEUP,
+                                triggerMillis,
+                                receiverPendingIntent,
+                            )
+                        } else {
+                            alarmManager.setExact(
+                                AlarmManager.RTC_WAKEUP,
+                                triggerMillis,
+                                receiverPendingIntent,
+                            )
+                        }
                         placed = true
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
-                        placed = true
-                    } else {
-                        am.setExact(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
-                        placed = true
+                        exactPlacement = true
                     }
-                } catch (_: Exception) {
-                    try {
-                        am.set(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
-                        placed = true
-                    } catch (_: Exception) {}
-                }
+                } catch (_: Exception) {}
             }
-            if (placed) scheduledCount++
+
+            if (!placed) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        alarmManager.setAndAllowWhileIdle(
+                            AlarmManager.RTC_WAKEUP,
+                            triggerMillis,
+                            receiverPendingIntent,
+                        )
+                    } else {
+                        alarmManager.set(
+                            AlarmManager.RTC_WAKEUP,
+                            triggerMillis,
+                            receiverPendingIntent,
+                        )
+                    }
+                    placed = true
+                } catch (_: Exception) {}
+            }
+
+            if (placed) {
+                if (exactPlacement) exactCount++ else inexactCount++
+            } else {
+                alarmManager.cancel(receiverPendingIntent)
+                receiverPendingIntent.cancel()
+                showPendingIntent.cancel()
+            }
         }
 
-        return scheduledCount
+        val summary = PlacementSummary(
+            storedFutureCount = storedFutureCount,
+            lastPlacedCount = exactCount + inexactCount,
+            lastPlacedExactCount = exactCount,
+            lastPlacedInexactCount = inexactCount,
+        )
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_LAST_PLACED_COUNT, summary.lastPlacedCount)
+            .putInt(KEY_LAST_PLACED_EXACT_COUNT, summary.lastPlacedExactCount)
+            .putInt(KEY_LAST_PLACED_INEXACT_COUNT, summary.lastPlacedInexactCount)
+            .apply()
+        return summary
     }
 
-    fun getScheduledFutureCount(context: Context): Int {
-        val rawJson = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_ALARMS_JSON, null) ?: return 0
-        val now = System.currentTimeMillis()
-        return normalizeAlarms(parseAlarms(rawJson)).count { it.triggerAtMillis > now }
+    private fun cancelAlarmIntents(context: Context, alarms: List<ScheduledAlarm>) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        for (alarm in alarms) {
+            val receiver = Intent(context, AdhanAlarmReceiver::class.java)
+            val receiverPendingIntent = PendingIntent.getBroadcast(
+                context,
+                alarm.alarmId,
+                receiver,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            alarmManager.cancel(receiverPendingIntent)
+            receiverPendingIntent.cancel()
+
+            val show = Intent(context, MainActivity::class.java)
+            val showPendingIntent = PendingIntent.getActivity(
+                context,
+                alarm.alarmId,
+                show,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            showPendingIntent.cancel()
+        }
+    }
+
+    private fun cancelLegacyAlarmIntents(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        for (index in 0 until LEGACY_ALARM_CAPACITY) {
+            val receiver = Intent(context, AdhanAlarmReceiver::class.java)
+            val receiverPendingIntent = PendingIntent.getBroadcast(
+                context,
+                LEGACY_ALARM_REQUEST_CODE_START + index,
+                receiver,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            alarmManager.cancel(receiverPendingIntent)
+            receiverPendingIntent.cancel()
+
+            val show = Intent(context, MainActivity::class.java)
+            val showPendingIntent = PendingIntent.getActivity(
+                context,
+                LEGACY_SHOW_REQUEST_CODE_START + index,
+                show,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            showPendingIntent.cancel()
+        }
     }
 
     private fun normalizeAlarms(alarms: List<ScheduledAlarm>): List<ScheduledAlarm> {
         val ordered = alarms.sortedWith(
             compareBy<ScheduledAlarm> { it.triggerAtMillis }.thenBy { it.inputOrder }
         )
-        val seenMinutes = HashSet<Long>()
+        val seenIds = HashSet<Int>()
         return ordered.filter { alarm ->
-            // اختيار أقرب موعد في الدقيقة عند وجود مدخلات متقاربة، مع ثبات ترتيب التعادل.
-            seenMinutes.add(alarm.triggerAtMillis / 60_000L)
+            seenIds.add(alarm.alarmId)
         }.take(MAX_ALARMS)
     }
 
@@ -245,6 +378,7 @@ object AdhanAlarmScheduler {
                     null
                 } else {
                     ScheduledAlarm(
+                        alarmId = obj.optInt("alarmId", 100_000 + index),
                         triggerAtMillis = triggerMillis,
                         voiceId = obj.optString("voiceId", "madinah"),
                         prayerName = obj.optString("prayerName", "صلاة الفرض"),
@@ -262,6 +396,7 @@ object AdhanAlarmScheduler {
     private fun encodeAlarms(alarms: List<ScheduledAlarm>): JSONArray = JSONArray().apply {
         alarms.forEach { alarm ->
             put(JSONObject().apply {
+                put("alarmId", alarm.alarmId)
                 put("triggerAtMillis", alarm.triggerAtMillis)
                 put("voiceId", alarm.voiceId)
                 put("prayerName", alarm.prayerName)

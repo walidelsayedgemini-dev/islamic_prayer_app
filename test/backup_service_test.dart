@@ -7,6 +7,18 @@ import 'package:islamic_prayer_app/screens/backup_screen.dart';
 import 'package:islamic_prayer_app/services/backup_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+String _prayerLogsWithPrivateNotes() => jsonEncode(<String, Object?>{
+      '2026-11-30': <String, Object?>{
+        'dateKey': '2026-11-30',
+        'prayers': <String, String>{'fajr': 'onTime'},
+        'dailyNote': 'private prayer note',
+        'nested': <String, Object?>{
+          'dailyNote': 'nested private note',
+          'kept': 'record data',
+        },
+      },
+    });
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -36,6 +48,15 @@ void main() {
       'flutter.system.key': 'system-value',
       'last_backup_at': 'previous-export',
       'firdaws_user_profile': '{"private":"profile"}',
+      'firdaws_family_challenge_v1': jsonEncode(<String, Object?>{
+        'members': <Object?>[
+          <String, String>{
+            'name': 'private-family-name',
+            'customPhotoBase64': 'private-family-photo-bytes',
+          },
+        ],
+      }),
+      'account_secret': 'private-secret-value',
     });
     final raw = await BackupService.exportBackup(
       now: DateTime.utc(2026, 1, 2),
@@ -62,7 +83,12 @@ void main() {
     expect(data.keys, isNot(contains('flutter.system.key')));
     expect(data.keys, isNot(contains('last_backup_at')));
     expect(data.keys, isNot(contains('firdaws_user_profile')));
+    expect(data.keys, isNot(contains('firdaws_family_challenge_v1')));
+    expect(data.keys, isNot(contains('account_secret')));
     expect(raw, isNot(contains('24.7')));
+    expect(raw, isNot(contains('private-family-name')));
+    expect(raw, isNot(contains('private-family-photo-bytes')));
+    expect(raw, isNot(contains('private-secret-value')));
   });
 
   test('last backup time is recorded only after explicit successful copy',
@@ -174,6 +200,110 @@ void main() {
     expect(preview.bundle.values['theme'], 'emerald_gold');
     expect(preview.bundle.values['firdaws_total_dhikr'], 7);
     expect(preview.bundle.values.containsKey('lat'), isFalse);
+  });
+
+  test('plaintext export removes nested private notes but keeps prayer records',
+      () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'firdaws_prayer_logs': _prayerLogsWithPrivateNotes(),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final raw = await BackupService.exportBackup(preferences: prefs);
+    expect(raw, isNot(contains('private prayer note')));
+    expect(raw, isNot(contains('nested private note')));
+
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    final data = decoded['data'] as Map<String, dynamic>;
+    final logs = jsonDecode(
+      (data['firdaws_prayer_logs'] as Map<String, dynamic>)['v'] as String,
+    ) as Map<String, dynamic>;
+    final record = logs['2026-11-30'] as Map<String, dynamic>;
+    expect(record['dateKey'], '2026-11-30');
+    expect(record['prayers'], <String, String>{'fajr': 'onTime'});
+    expect(record.containsKey('dailyNote'), isFalse);
+    expect(record['nested'], <String, String>{'kept': 'record data'});
+  });
+
+  test('encrypted export redacts daily notes after authenticated decoding',
+      () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'firdaws_prayer_logs': _prayerLogsWithPrivateNotes(),
+    });
+    const password = 'private-note-redaction-password';
+    final raw = await BackupService.exportBackup(password: password);
+    expect(raw, isNot(contains('private prayer note')));
+    final preview = await BackupService.inspectBackup(raw, password: password);
+    final logs = jsonDecode(
+      preview.bundle.values['firdaws_prayer_logs']! as String,
+    ) as Map<String, dynamic>;
+    final record = logs['2026-11-30'] as Map<String, dynamic>;
+    expect(record['prayers'], containsPair('fajr', 'onTime'));
+    expect(record.containsKey('dailyNote'), isFalse);
+    expect((record['nested'] as Map).containsKey('dailyNote'), isFalse);
+  });
+
+  test('legacy v1 import strips dailyNote before preview and restore',
+      () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final oldBackup = jsonEncode(<String, Object?>{
+      'app': 'firdaws',
+      'version': 1,
+      'exportedAt': '2025-04-03T00:00:00.000Z',
+      'data': <String, Object?>{
+        'firdaws_prayer_logs': <String, Object>{
+          't': 's',
+          'v': _prayerLogsWithPrivateNotes(),
+        },
+      },
+    });
+
+    final preview = await BackupService.inspectBackup(oldBackup);
+    final cleanLogs = preview.bundle.values['firdaws_prayer_logs']! as String;
+    expect(cleanLogs, isNot(contains('private prayer note')));
+    expect(cleanLogs, isNot(contains('nested private note')));
+    final report = await BackupService.restorePreview(preview);
+    final prefs = await SharedPreferences.getInstance();
+    expect(report.succeeded, isTrue);
+    final restored = prefs.getString('firdaws_prayer_logs')!;
+    expect(restored, isNot(contains('private prayer note')));
+    final logs = jsonDecode(restored) as Map<String, dynamic>;
+    expect(
+      (logs['2026-11-30'] as Map<String, dynamic>)['prayers'],
+      containsPair('fajr', 'onTime'),
+    );
+  });
+
+  test('each category can be exported independently; defaults include all',
+      () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'firdaws_total_dhikr': 15,
+      'firdaws_game_journey_v1': '{"version":1}',
+      'quran_bookmarks_v1': '{"saved":true}',
+      'theme': 'emerald_gold',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    const categoryExamples = <BackupCategory, String>{
+      BackupCategory.prayerWorship: 'firdaws_total_dhikr',
+      BackupCategory.games: 'firdaws_game_journey_v1',
+      BackupCategory.learning: 'quran_bookmarks_v1',
+      BackupCategory.preferences: 'theme',
+    };
+
+    for (final entry in categoryExamples.entries) {
+      final raw = await BackupService.exportBackup(
+        preferences: prefs,
+        categories: {entry.key},
+      );
+      final data = (jsonDecode(raw) as Map<String, dynamic>)['data']
+          as Map<String, dynamic>;
+      expect(data.keys, {entry.value});
+      expect(BackupBundle.categoryForKey(entry.value), entry.key);
+    }
+
+    final defaultRaw = await BackupService.exportBackup(preferences: prefs);
+    final defaultData = (jsonDecode(defaultRaw) as Map<String, dynamic>)['data']
+        as Map<String, dynamic>;
+    expect(defaultData.keys, containsAll(categoryExamples.values));
   });
 
   testWidgets('backup screen explains encryption and local-only scope',

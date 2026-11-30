@@ -824,7 +824,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               IconButton(
-                tooltip: 'حذف المدينة المحفوظة',
+                tooltip: 'حذف ${location.name} من المدن المحفوظة',
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 onPressed: () => _confirmDeleteSavedLocation(
                   settings,
@@ -1245,6 +1245,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final scheme = theme.colorScheme;
     final capabilities = _notificationCapabilities;
     final adhanSkin = AdhanSkinCatalog.byId(settings.adhanSkinId);
+    final storedFutureCount = _adhanDiag['storedFutureCount'] is num
+        ? (_adhanDiag['storedFutureCount'] as num).toInt()
+        : null;
+    final lastPlacedCount = _adhanDiag['lastPlacedCount'] is num
+        ? (_adhanDiag['lastPlacedCount'] as num).toInt()
+        : null;
+    final lastPlacedExactCount = _adhanDiag['lastPlacedExactCount'] is num
+        ? (_adhanDiag['lastPlacedExactCount'] as num).toInt()
+        : 0;
+    final lastPlacedInexactCount = _adhanDiag['lastPlacedInexactCount'] is num
+        ? (_adhanDiag['lastPlacedInexactCount'] as num).toInt()
+        : 0;
     return ParadiseSection(
       title: 'الأذان والتنبيهات',
       child: CalmCard(
@@ -1458,7 +1470,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ? _diagnosticsError != null
                                 ? 'تعذّر الفحص · اضغط لإعادة المحاولة'
                                 : 'لم تُفحص الحالة بعد'
-                            : '${_adhanDiag['scheduledCount'] ?? 0} إشعارات مجدولة',
+                            : capabilities.supportsNativeAdhanAlarm &&
+                                    storedFutureCount != null
+                                ? '$storedFutureCount مواعيد محفوظة للمستقبل'
+                                : '${_adhanDiag['scheduledCount'] ?? 0} إشعارات معلّقة',
               ),
               children: [
                 if (_isLoadingDiagnostics)
@@ -1502,6 +1517,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                   ),
+                  if (capabilities.supportsNativeAdhanAlarm &&
+                      (storedFutureCount != null || lastPlacedCount != null))
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(bottom: 12),
+                      child: Text(
+                        [
+                          if (storedFutureCount != null)
+                            'المواعيد المحفوظة للمستقبل: $storedFutureCount.',
+                          if (lastPlacedCount != null)
+                            'في آخر محاولة جدولة، ثبّت النظام $lastPlacedCount '
+                                'منبهاً ($lastPlacedExactCount دقيق، '
+                                '$lastPlacedInexactCount غير دقيق).',
+                        ].join(' '),
+                        softWrap: true,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          height: 1.5,
+                        ),
+                      ),
+                    ),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,

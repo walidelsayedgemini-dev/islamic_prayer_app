@@ -40,6 +40,14 @@ class ReminderNotificationScheduleResult {
   final bool limited;
 }
 
+@visibleForTesting
+class PrayerAlarmHorizonDay {
+  const PrayerAlarmHorizonDay({required this.date, required this.label});
+
+  final DateTime date;
+  final String label;
+}
+
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
   factory NotificationService() => _instance;
@@ -54,9 +62,12 @@ class NotificationService {
   static const String salawatNotificationPayload = 'firdaws:salawat';
   static const String khatmaReminderPayload = 'firdaws:quran_khatma';
   static const int khatmaReminderNotificationId = 5000;
-  static const int prayerNotificationIdStart = 1;
-  static const int prayerNotificationIdCapacity = 10;
-  static const int preAdhanNotificationIdOffset = 100;
+  static const int prayerAlarmHorizonDays = 7;
+  static const int prayersPerDay = 5;
+  static const int prayerNotificationIdBase = 1000000000;
+  static const int preAdhanNotificationIdOffset = 100000000;
+  static const int legacyPrayerNotificationIdStart = 1;
+  static const int legacyPrayerNotificationIdCapacity = 10;
 
   /// Android uses AlarmManager and the native playback service for adhan audio.
   static bool shouldScheduleFlutterAdhanFallback({
@@ -92,11 +103,42 @@ class NotificationService {
   }
 
   /// Reserved only for the optional salawat reminder feature. Prayer alarms
-  /// continue to use IDs 1..10 and pre-adhan IDs 101..110.
+  /// use their own date-derived ID namespaces above the app reminder ranges.
   static const int reminderNotificationIdBase = 3000;
   static const int reminderNotificationIdCapacity = 400;
   static const int iosPendingNotificationLimit = 64;
   static const int iosSalawatNotificationLimit = 40;
+
+  @visibleForTesting
+  static List<PrayerAlarmHorizonDay> buildPrayerAlarmHorizon({
+    required DateTime startDate,
+  }) {
+    final locationStart = LocationClock.toZone(startDate);
+    final firstCivilDate =
+        DateTime(locationStart.year, locationStart.month, locationStart.day);
+    return List<PrayerAlarmHorizonDay>.generate(
+      prayerAlarmHorizonDays,
+      (dayOffset) {
+        final date = LocationClock.addCalendarDays(firstCivilDate, dayOffset);
+        final label = '${date.year.toString().padLeft(4, '0')}-'
+            '${date.month.toString().padLeft(2, '0')}-'
+            '${date.day.toString().padLeft(2, '0')}';
+        return PrayerAlarmHorizonDay(date: date, label: label);
+      },
+      growable: false,
+    );
+  }
+
+  @visibleForTesting
+  static int prayerAlarmIdForDate(DateTime date, int prayerIndex) {
+    if (prayerIndex < 1 || prayerIndex > prayersPerDay) {
+      throw RangeError.range(prayerIndex, 1, prayersPerDay, 'prayerIndex');
+    }
+    final civilDay =
+        DateTime.utc(date.year, date.month, date.day).millisecondsSinceEpoch ~/
+            Duration.millisecondsPerDay;
+    return prayerNotificationIdBase + civilDay * 10 + prayerIndex;
+  }
 
   /// ضبط المنطقة الزمنية المحلية لحزمة timezone بدقة حتى لا تُجدول التنبيهات بتوقيت UTC الخاطئ
   void configureLocalTimezone({
@@ -118,52 +160,24 @@ class NotificationService {
       }
     }
 
+    // Without an explicit, valid IANA id there is not enough information to
+    // infer a region or its DST rules. Use only the device's current fixed
+    // offset as a conservative fallback; alarm instants remain absolute.
     final targetMillis =
         overrideOffsetMillis ?? DateTime.now().timeZoneOffset.inMilliseconds;
-    final sysName = DateTime.now().timeZoneName.toLowerCase();
-
-    // أولوية لبعض المناطق العربية والإسلامية الشهيرة حسب الإزاحة
-    const preferredByHours = <int, List<String>>{
-      2: ['Africa/Cairo', 'Asia/Jerusalem', 'Asia/Amman', 'Asia/Beirut'],
-      3: [
-        'Asia/Riyadh',
-        'Asia/Kuwait',
-        'Asia/Qatar',
-        'Asia/Baghdad',
-        'Europe/Istanbul'
+    final fallback = tz.Location(
+      'Device/FixedOffset',
+      const <int>[tz.minTime],
+      const <int>[0],
+      <tz.TimeZone>[
+        tz.TimeZone(
+          targetMillis,
+          isDst: false,
+          abbreviation: 'Device',
+        ),
       ],
-      4: ['Asia/Dubai', 'Asia/Muscat'],
-      1: ['Africa/Casablanca', 'Africa/Tunis', 'Africa/Algiers'],
-      0: ['Europe/London', 'UTC'],
-    };
-
-    final hours = (targetMillis / 3600000).round();
-    final preferred = preferredByHours[hours];
-    if (preferred != null) {
-      for (final name in preferred) {
-        final loc = tz.timeZoneDatabase.locations[name];
-        if (loc != null && loc.currentTimeZone.offset == targetMillis) {
-          tz.setLocalLocation(loc);
-          return;
-        }
-      }
-    }
-
-    // مطابقة عامة على أي منطقة زمنية تطابق الإزاحة والاسم
-    tz.Location? firstMatch;
-    for (final loc in tz.timeZoneDatabase.locations.values) {
-      if (loc.currentTimeZone.offset == targetMillis) {
-        firstMatch ??= loc;
-        if (loc.name.toLowerCase().contains(sysName) ||
-            loc.currentTimeZone.abbreviation.toLowerCase() == sysName) {
-          tz.setLocalLocation(loc);
-          return;
-        }
-      }
-    }
-    if (firstMatch != null) {
-      tz.setLocalLocation(firstMatch);
-    }
+    );
+    tz.setLocalLocation(fallback);
   }
 
   Future<void> initialize() async {
@@ -271,7 +285,7 @@ class NotificationService {
     return false;
   }
 
-  /// جدولة صلوات اليوم والغد بالكامل مع منبه الأذان المتواصل بصوت المؤذن المختار
+  /// Schedule a bounded location-date horizon using the selected adhan voice.
   Future<void> scheduleDailyPrayers({
     required AdvancedPrayerTimes prayers,
     required String voiceResource,
@@ -324,24 +338,7 @@ class NotificationService {
   }) async {
     try {
       configureLocalTimezone(locationTimeZoneId: locationTimeZoneId);
-      if (!kIsWeb) {
-        try {
-          // Do not erase unrelated reminders (including this feature's IDs).
-          for (final id in <int>[
-            ...List<int>.generate(
-              prayerNotificationIdCapacity,
-              (i) => i + prayerNotificationIdStart,
-            ),
-            ...List<int>.generate(
-              prayerNotificationIdCapacity,
-              (i) =>
-                  i + prayerNotificationIdStart + preAdhanNotificationIdOffset,
-            ),
-          ]) {
-            await flutterLocalNotificationsPlugin.cancel(id);
-          }
-        } catch (_) {}
-      }
+      if (!kIsWeb) await _cancelPrayerNotifications(LocationClock.now());
 
       if (!hasConfirmedLocation) {
         await FirdawsNativeService().schedulePrayerAlarms(
@@ -352,22 +349,67 @@ class NotificationService {
 
       final now = DateTime.now();
       final nativeAlarms = <Map<String, dynamic>>[];
+      final horizon = buildPrayerAlarmHorizon(startDate: LocationClock.now());
+      var iosSlotsRemaining = iosPendingNotificationLimit;
+      var iosPreAdhanSlotsRemaining = 0;
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        try {
+          final pending = await flutterLocalNotificationsPlugin
+              .pendingNotificationRequests();
+          iosSlotsRemaining = (iosPendingNotificationLimit - pending.length)
+              .clamp(0, iosPendingNotificationLimit);
+          final enabledPrayerSlotsPerDay = const <String>[
+            'fajr',
+            'dhuhr',
+            'asr',
+            'maghrib',
+            'isha',
+          ]
+              .where(
+                (key) =>
+                    (alarmPreferences?[key] ?? const PrayerAlarmPreference())
+                        .isEnabled,
+              )
+              .length;
+          final reservedPrayerSlots = horizon.length * enabledPrayerSlotsPerDay;
+          iosPreAdhanSlotsRemaining = (iosSlotsRemaining - reservedPrayerSlots)
+              .clamp(0, iosSlotsRemaining);
+        } catch (error) {
+          // Do not overfill Apple's pending-notification limit when its current
+          // usage cannot be inspected.
+          iosSlotsRemaining = 0;
+          iosPreAdhanSlotsRemaining = 0;
+          debugPrint(
+              'Could not inspect iOS prayer notification capacity: $error');
+        }
+      }
 
-      Future<void> addPrayerAlarm(int id, String prayerKey, String prayerName,
-          DateTime prayerTime) async {
+      Future<void> addPrayerAlarm({
+        required int id,
+        required String prayerKey,
+        required String prayerName,
+        required DateTime prayerTime,
+      }) async {
         if (!prayerTime.isAfter(now)) return;
 
         if (preAdhanReminder) {
           final reminderTime = prayerTime.subtract(
             Duration(minutes: preAdhanReminderMinutes.clamp(5, 60)),
           );
-          if (reminderTime.isAfter(now)) {
+          final canSchedulePreAdhan =
+              defaultTargetPlatform != TargetPlatform.iOS ||
+                  iosPreAdhanSlotsRemaining > 0;
+          if (reminderTime.isAfter(now) && canSchedulePreAdhan) {
             await _schedulePreAdhanReminder(
               id: id + preAdhanNotificationIdOffset,
               prayerName: prayerName,
               scheduledTime: reminderTime,
               minutesBefore: preAdhanReminderMinutes.clamp(5, 60),
             );
+            if (defaultTargetPlatform == TargetPlatform.iOS) {
+              iosPreAdhanSlotsRemaining--;
+              iosSlotsRemaining--;
+            }
           }
         }
 
@@ -379,6 +421,7 @@ class NotificationService {
         );
         final vibrationOnly = preference.mode == PrayerAlarmMode.vibrationOnly;
         nativeAlarms.add({
+          'alarmId': id,
           'triggerAtMillis': prayerTime.millisecondsSinceEpoch,
           'voiceId': voice.id,
           'prayerName': prayerName,
@@ -390,6 +433,10 @@ class NotificationService {
           isWeb: kIsWeb,
           platform: defaultTargetPlatform,
         )) {
+          if (defaultTargetPlatform == TargetPlatform.iOS &&
+              iosSlotsRemaining <= 0) {
+            return;
+          }
           await _scheduleSingleAdhanNotificationFallback(
             id: id,
             title: prayerName,
@@ -397,88 +444,143 @@ class NotificationService {
             rawSoundName: voice.rawResourceName,
             vibrationOnly: vibrationOnly,
           );
+          if (defaultTargetPlatform == TargetPlatform.iOS) {
+            iosSlotsRemaining--;
+          }
         }
       }
 
-      final todayTimes = <int, ({String key, String name, DateTime time})>{
-        1: (key: 'fajr', name: 'صلاة الفجر', time: prayers.prayerTimes.fajr),
-        2: (key: 'dhuhr', name: 'صلاة الظهر', time: prayers.prayerTimes.dhuhr),
-        3: (key: 'asr', name: 'صلاة العصر', time: prayers.prayerTimes.asr),
-        4: (
-          key: 'maghrib',
-          name: 'صلاة المغرب',
-          time: prayers.prayerTimes.maghrib
-        ),
-        5: (key: 'isha', name: 'صلاة العشاء', time: prayers.prayerTimes.isha),
-      };
-
-      for (final entry in todayTimes.entries) {
-        await addPrayerAlarm(
-          entry.key,
-          entry.value.key,
-          entry.value.name,
-          entry.value.time,
-        );
-      }
-
-      // جدولة صلوات الغد الخمس كاملة لضمان استمرار الأذان حتى لو لم يفتح المستخدم التطبيق غداً
-      if (latitude != null &&
+      final canCalculateHorizon = latitude != null &&
           longitude != null &&
           method != null &&
-          madhab != null) {
-        final tomorrowPrayers = AdvancedPrayerTimes.calculateForDate(
-          date: LocationClock.nextCalendarDay(LocationClock.now()),
-          latitude: latitude,
-          longitude: longitude,
-          method: method,
-          madhab: madhab,
-          offsets: offsets,
-        );
-        final tmrTimes = <int, ({String key, String name, DateTime time})>{
-          6: (
+          madhab != null;
+      for (var dayIndex = 0; dayIndex < horizon.length; dayIndex++) {
+        final horizonDay = horizon[dayIndex];
+        final dayPrayers = canCalculateHorizon
+            ? AdvancedPrayerTimes.calculateForDate(
+                date: horizonDay.date,
+                latitude: latitude,
+                longitude: longitude,
+                method: method,
+                madhab: madhab,
+                offsets: offsets,
+              )
+            : dayIndex == 0
+                ? prayers
+                : null;
+        if (dayPrayers == null) continue;
+
+        final prayerEntries = <({
+          int index,
+          String key,
+          String name,
+          DateTime time,
+        })>[
+          (
+            index: 1,
             key: 'fajr',
             name: 'صلاة الفجر',
-            time: tomorrowPrayers.prayerTimes.fajr
+            time: dayPrayers.prayerTimes.fajr,
           ),
-          7: (
+          (
+            index: 2,
             key: 'dhuhr',
             name: 'صلاة الظهر',
-            time: tomorrowPrayers.prayerTimes.dhuhr
+            time: dayPrayers.prayerTimes.dhuhr,
           ),
-          8: (
+          (
+            index: 3,
             key: 'asr',
             name: 'صلاة العصر',
-            time: tomorrowPrayers.prayerTimes.asr
+            time: dayPrayers.prayerTimes.asr,
           ),
-          9: (
+          (
+            index: 4,
             key: 'maghrib',
             name: 'صلاة المغرب',
-            time: tomorrowPrayers.prayerTimes.maghrib
+            time: dayPrayers.prayerTimes.maghrib,
           ),
-          10: (
+          (
+            index: 5,
             key: 'isha',
             name: 'صلاة العشاء',
-            time: tomorrowPrayers.prayerTimes.isha
+            time: dayPrayers.prayerTimes.isha,
           ),
-        };
-        for (final entry in tmrTimes.entries) {
+        ];
+        for (final prayer in prayerEntries) {
           await addPrayerAlarm(
-            entry.key,
-            entry.value.key,
-            entry.value.name,
-            entry.value.time,
+            id: prayerAlarmIdForDate(horizonDay.date, prayer.index),
+            prayerKey: prayer.key,
+            prayerName: prayer.name,
+            prayerTime: prayer.time,
           );
         }
-      } else if (!prayers.prayerTimes.fajr.isAfter(now) &&
-          prayers.tomorrowFajr.isAfter(now)) {
-        await addPrayerAlarm(6, 'fajr', 'صلاة الفجر', prayers.tomorrowFajr);
       }
 
-      // جدولة المنبه الحقيقي المتواصل على مستوى النظام (AdhanAlarmScheduler -> AlarmClock)
+      // Native Android placement counts are returned separately from persisted
+      // future alarms; the caller may use them for truthful diagnostics.
       await FirdawsNativeService().schedulePrayerAlarms(nativeAlarms);
     } catch (e) {
       debugPrint('Error scheduling prayers: $e');
     }
+  }
+
+  Future<void> _cancelPrayerNotifications(DateTime nowAtLocation) async {
+    try {
+      final currentDay = DateTime.utc(
+            nowAtLocation.year,
+            nowAtLocation.month,
+            nowAtLocation.day,
+          ).millisecondsSinceEpoch ~/
+          Duration.millisecondsPerDay;
+      final pending =
+          await flutterLocalNotificationsPlugin.pendingNotificationRequests();
+      for (final request in pending) {
+        final id = request.id;
+        if ((id >= legacyPrayerNotificationIdStart &&
+                id <
+                    legacyPrayerNotificationIdStart +
+                        legacyPrayerNotificationIdCapacity) ||
+            (id >= 101 && id < 101 + legacyPrayerNotificationIdCapacity)) {
+          await flutterLocalNotificationsPlugin.cancel(id);
+          continue;
+        }
+        final firstDay = currentDay - prayerAlarmHorizonDays;
+        final lastDay = currentDay + prayerAlarmHorizonDays;
+        if (_isPrayerNotificationInDateRange(
+              id,
+              base: prayerNotificationIdBase,
+              firstDay: firstDay,
+              lastDay: lastDay,
+            ) ||
+            _isPrayerNotificationInDateRange(
+              id,
+              base: prayerNotificationIdBase + preAdhanNotificationIdOffset,
+              firstDay: firstDay,
+              lastDay: lastDay,
+            )) {
+          await flutterLocalNotificationsPlugin.cancel(id);
+        }
+      }
+    } catch (error) {
+      debugPrint('Could not clear previous prayer notifications: $error');
+    }
+  }
+
+  static bool _isPrayerNotificationInDateRange(
+    int id, {
+    required int base,
+    required int firstDay,
+    required int lastDay,
+  }) {
+    final offset = id - base;
+    if (offset < 0) return false;
+    final day = offset ~/ 10;
+    final prayerIndex = offset % 10;
+    return day >= firstDay &&
+        day <= lastDay &&
+        prayerIndex >= 1 &&
+        prayerIndex <= prayersPerDay;
   }
 
   Future<void> _scheduleSingleAdhanNotificationFallback({

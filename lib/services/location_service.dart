@@ -132,8 +132,12 @@ class LocationService {
         name: "سيدني، أستراليا", latitude: -33.8688, longitude: 151.2093),
   ];
 
-  /// كشف كامل للموقع (GPS + آخر موقع محفوظ + الشبكة IP + تحديد اسم البلد والمدينة بالعربية) دون تعليق أبداً
-  static Future<DetectedLocationResult> detectCurrentLocation() async {
+  /// Detects GPS location without network access unless the user explicitly
+  /// enabled network fallback. Network mode may expose the IP address to an
+  /// IP geolocation service and coordinates to the Arabic reverse geocoder.
+  static Future<DetectedLocationResult> detectCurrentLocation({
+    bool allowNetworkFallback = false,
+  }) async {
     double? lat;
     double? lng;
     String sourceLabel = 'GPS';
@@ -183,18 +187,21 @@ class LocationService {
           }
         } else {
           permissionNote =
-              'يرجى السماح بإذن الموقع لتحديد أدق (جاري استخدام الشبكة)';
+              'لم يُسمح بالوصول إلى GPS. يمكنك اختيار مدينة يدويًا أو المحاولة عبر الشبكة بعد الموافقة.';
         }
       } else {
-        permissionNote = 'خدمة GPS مغلقة على الجهاز (جاري التحديد عبر الشبكة)';
+        permissionNote =
+            'خدمة GPS مغلقة على الجهاز. يمكنك اختيار مدينة يدويًا أو المحاولة عبر الشبكة بعد الموافقة.';
       }
     } catch (_) {}
 
-    // 3) إذا تعذر GPS أو لم تتوفر إحداثيات، نستخدم الشبكة (IP Geolocation بالعربية)
+    // Network location is an explicit opt-in; never silently send an IP lookup.
     if (lat == null || lng == null) {
-      final ipRes = await _detectViaIp();
-      if (ipRes != null) {
-        return ipRes;
+      if (allowNetworkFallback) {
+        final ipRes = await _detectViaIp();
+        if (ipRes != null) {
+          return ipRes;
+        }
       }
       return DetectedLocationResult(
         succeeded: false,
@@ -203,12 +210,15 @@ class LocationService {
         displayName: '',
         sourceLabel: 'تعذر التحديد',
         errorMessage: permissionNote ??
-            'تعذر الوصول للـ GPS والشبكة معاً. يمكنك تفعيل GPS أو اختيار مدينتك يدوياً من القائمة.',
+            (allowNetworkFallback
+                ? 'تعذر الوصول إلى GPS أو خدمة تحديد الموقع عبر الشبكة. يمكنك اختيار مدينتك يدوياً.'
+                : 'تعذر الوصول إلى GPS. يمكنك اختيار مدينة يدوياً أو السماح بالتحديد عبر الشبكة.'),
       );
     }
 
-    // 4) ترجمة الإحداثيات إلى اسم المدينة والبلد بالعربية
-    final geoName = await reverseGeocodeArabic(lat, lng);
+    // GPS-only mode never sends precise coordinates to a third party.
+    final geoName =
+        allowNetworkFallback ? await reverseGeocodeArabic(lat, lng) : null;
     if (geoName != null) {
       return DetectedLocationResult(
         succeeded: true,
@@ -247,7 +257,7 @@ class LocationService {
     );
   }
 
-  /// متوافق مع الاستدعاءات القديمة: يجلب الموقع مع بديل الشبكة عند توفره
+  /// Legacy position adapter; keeps the privacy-preserving GPS-only default.
   static Future<Position?> getCurrentLocation() async {
     try {
       final res = await detectCurrentLocation();

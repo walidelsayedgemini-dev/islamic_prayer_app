@@ -72,8 +72,9 @@ class ChallengerMember {
       lossesCount: lossesCount ?? this.lossesCount,
       age: age ?? this.age,
       traits: traits ?? this.traits,
-      customPhotoBase64:
-          clearCustomPhoto ? null : (customPhotoBase64 ?? this.customPhotoBase64),
+      customPhotoBase64: clearCustomPhoto
+          ? null
+          : (customPhotoBase64 ?? this.customPhotoBase64),
       networkPhotoUrl:
           clearNetworkPhoto ? null : (networkPhotoUrl ?? this.networkPhotoUrl),
       dailyTasbihGoal: dailyTasbihGoal ?? this.dailyTasbihGoal,
@@ -192,8 +193,15 @@ class DualPlayerPhraseOutcome {
 }
 
 class FamilyChallengeProvider with ChangeNotifier {
-  static const _storageKey = 'firdaws_family_challenge_v1';
-  static const _storageBackupKey = 'firdaws_family_challenge_backup_v2';
+  static const String storageKey = 'firdaws_family_challenge_v1';
+  static const String recoverySnapshotKey =
+      'firdaws_family_challenge_backup_v2';
+  static const String deletionMarkerKey =
+      'firdaws_family_challenge_defaults_suppressed_v1';
+  static const String freshAfterDeletionKey =
+      'firdaws_family_challenge_fresh_after_deletion_v1';
+  static const String userTasbihCountKey =
+      'firdaws_family_challenge_worship_counter_v1';
 
   bool _isInitialized = false;
   int _userTasbihCount = 0;
@@ -230,7 +238,15 @@ class FamilyChallengeProvider with ChangeNotifier {
   ChallengerMember get selectedRival {
     return _members.firstWhere(
       (m) => m.id == _selectedRivalId,
-      orElse: () => _members.first,
+      orElse: () => _members.isEmpty
+          ? const ChallengerMember(
+              id: 'empty_challenger',
+              name: 'مشارك',
+              group: ChallengerGroup.friend,
+              relationLabel: 'مشارك محلي',
+              avatarEmoji: '🌟',
+            )
+          : _members.first,
     );
   }
 
@@ -950,16 +966,24 @@ class FamilyChallengeProvider with ChangeNotifier {
     if (_isInitialized) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_storageKey) ?? prefs.getString(_storageBackupKey);
+      final suppressSeedMembers = prefs.getBool(deletionMarkerKey) ?? false;
+      final hasFreshDataAfterDeletion =
+          prefs.getBool(freshAfterDeletionKey) ?? false;
+      if (suppressSeedMembers) _members = [];
+      _userTasbihCount = prefs.getInt(userTasbihCountKey) ?? 0;
+      final raw = suppressSeedMembers && !hasFreshDataAfterDeletion
+          ? null
+          : prefs.getString(storageKey) ?? prefs.getString(recoverySnapshotKey);
       if (raw != null && raw.isNotEmpty) {
         final j = jsonDecode(raw) as Map<String, dynamic>;
-        _userTasbihCount = (j['userTasbihCount'] as num?)?.toInt() ?? 0;
+        _userTasbihCount = prefs.getInt(userTasbihCountKey) ??
+            (j['userTasbihCount'] as num?)?.toInt() ??
+            0;
         _userChampionScore = (j['userChampionScore'] as num?)?.toInt() ?? 120;
         _userWins = (j['userWins'] as num?)?.toInt() ?? 0;
         _userLosses = (j['userLosses'] as num?)?.toInt() ?? 0;
         _phraseCounter = (j['phraseCounter'] as num?)?.toInt() ?? 0;
-        _selectedRivalId =
-            (j['selectedRivalId'] ?? 'fam_brother').toString();
+        _selectedRivalId = (j['selectedRivalId'] ?? 'fam_brother').toString();
         final savedGrp = (j['customGroupName'] ?? '').toString().trim();
         if (savedGrp.isNotEmpty) {
           _customGroupName = savedGrp;
@@ -974,7 +998,9 @@ class FamilyChallengeProvider with ChangeNotifier {
           final loaded = rawMembers
               .map((e) => ChallengerMember.fromJson(e as Map<String, dynamic>))
               .toList();
-          final starters = _defaultStarterMembers();
+          final starters = suppressSeedMembers
+              ? <ChallengerMember>[]
+              : _defaultStarterMembers();
           final starterById = {for (final s in starters) s.id: s};
           final existingIds = <String>{};
           final merged = <ChallengerMember>[];
@@ -986,9 +1012,18 @@ class FamilyChallengeProvider with ChangeNotifier {
             final hasStalePortrait = m.networkPhotoUrl == null ||
                 m.networkPhotoUrl!.isEmpty ||
                 !m.networkPhotoUrl!.contains('randomuser.me');
-            final cleanRel = m.relationLabel.replaceAll('خادم الخير', 'ساعي الخير');
-            final sanitizedEmoji = const {'🧔🏻', '🧕🏻', '🧑🏻', '👩🏻‍🦱', '🦁', '🦅', '🕊️', '🐎'}
-                    .contains(m.avatarEmoji)
+            final cleanRel =
+                m.relationLabel.replaceAll('خادم الخير', 'ساعي الخير');
+            final sanitizedEmoji = const {
+              '🧔🏻',
+              '🧕🏻',
+              '🧑🏻',
+              '👩🏻‍🦱',
+              '🦁',
+              '🦅',
+              '🕊️',
+              '🐎'
+            }.contains(m.avatarEmoji)
                 ? (st?.avatarEmoji ?? '🌟')
                 : m.avatarEmoji;
             merged.add(
@@ -997,9 +1032,8 @@ class FamilyChallengeProvider with ChangeNotifier {
                 avatarEmoji: sanitizedEmoji,
                 networkPhotoUrl: hasStalePortrait
                     ? (st?.networkPhotoUrl ??
-                        Background500Catalog.personaPortraits50[
-                            merged.length %
-                                Background500Catalog.personaPortraits50.length])
+                        Background500Catalog.personaPortraits50[merged.length %
+                            Background500Catalog.personaPortraits50.length])
                     : m.networkPhotoUrl,
                 age: (st != null && m.age == 25) ? st.age : m.age,
                 traits: (st != null &&
@@ -1020,7 +1054,7 @@ class FamilyChallengeProvider with ChangeNotifier {
           }
           _members = merged;
         } else {
-          _members = _defaultStarterMembers();
+          _members = suppressSeedMembers ? [] : _defaultStarterMembers();
         }
         final rawHist = j['history'] as List?;
         if (rawHist != null) {
@@ -1035,6 +1069,42 @@ class FamilyChallengeProvider with ChangeNotifier {
     }
     _isInitialized = true;
     notifyListeners();
+  }
+
+  /// Deletes family challenge identities, match history and challenge scores.
+  /// Prayer logs, location, alarm settings, and the independently persisted
+  /// user tasbih counter are deliberately preserved. The marker prevents the
+  /// seeded starter profiles or the recovery snapshot from restoring names.
+  Future<void> clearNamesAndHistory() async {
+    await init();
+    final prefs = await SharedPreferences.getInstance();
+    final tasbihSaved =
+        await prefs.setInt(userTasbihCountKey, _userTasbihCount);
+    final freshReset = await prefs.setBool(freshAfterDeletionKey, false);
+    final markerSaved = await prefs.setBool(deletionMarkerKey, true);
+    if (!tasbihSaved || !freshReset || !markerSaved) {
+      throw StateError('تعذر تثبيت نطاق حذف بيانات تحدي العائلة.');
+    }
+
+    _userChampionScore = 120;
+    _userWins = 0;
+    _userLosses = 0;
+    _phraseCounter = 0;
+    _selectedRivalId = '';
+    _customGroupName = 'خير الأصدقاء والعائلة';
+    _lastMatchPhrase = null;
+    _lastMatchWon = null;
+    _lastRivalName = null;
+    _lastModeTitle = null;
+    _members = [];
+    _history = [];
+    notifyListeners();
+
+    final primaryRemoved = await prefs.remove(storageKey);
+    final snapshotRemoved = await prefs.remove(recoverySnapshotKey);
+    if (!primaryRemoved || !snapshotRemoved) {
+      throw StateError('تعذر حذف كل نسخ بيانات تحدي العائلة.');
+    }
   }
 
   Future<void> _save() async {
@@ -1055,8 +1125,12 @@ class FamilyChallengeProvider with ChangeNotifier {
         'members': _members.map((m) => m.toJson()).toList(),
         'history': _history.take(80).map((h) => h.toJson()).toList(),
       });
-      await prefs.setString(_storageKey, payload);
-      await prefs.setString(_storageBackupKey, payload);
+      await prefs.setInt(userTasbihCountKey, _userTasbihCount);
+      await prefs.setString(storageKey, payload);
+      await prefs.setString(recoverySnapshotKey, payload);
+      if (prefs.getBool(deletionMarkerKey) == true) {
+        await prefs.setBool(freshAfterDeletionKey, true);
+      }
     } catch (e) {
       debugPrint('FamilyChallengeProvider save error: $e');
     }
@@ -1222,11 +1296,12 @@ class FamilyChallengeProvider with ChangeNotifier {
     bool forceWonIfTie = true,
   }) async {
     final target = rivalId != null
-        ? _members.firstWhere((m) => m.id == rivalId, orElse: () => selectedRival)
+        ? _members.firstWhere((m) => m.id == rivalId,
+            orElse: () => selectedRival)
         : selectedRival;
 
-    final won = userScore > rivalScore ||
-        (userScore == rivalScore && forceWonIfTie);
+    final won =
+        userScore > rivalScore || (userScore == rivalScore && forceWonIfTie);
     _phraseCounter++;
     final seed = _phraseCounter + DateTime.now().millisecond + userScore;
 

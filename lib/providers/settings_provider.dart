@@ -21,13 +21,20 @@ import '../theme/islamic_theme.dart';
 class SettingsProvider extends ChangeNotifier {
   SettingsProvider({
     Future<DetectedLocationResult> Function()? locationDetector,
+    Future<DetectedLocationResult> Function()? networkLocationDetector,
     SavedPrayerLocationsStore? savedLocationsStore,
   })  : _locationDetector =
-            locationDetector ?? LocationService.detectCurrentLocation,
+            locationDetector ?? (() => LocationService.detectCurrentLocation()),
+        _networkLocationDetector = networkLocationDetector ??
+            locationDetector ??
+            (() => LocationService.detectCurrentLocation(
+                  allowNetworkFallback: true,
+                )),
         _savedLocationsStore =
             savedLocationsStore ?? const SavedPrayerLocationsStore();
 
   final Future<DetectedLocationResult> Function() _locationDetector;
+  final Future<DetectedLocationResult> Function() _networkLocationDetector;
   final SavedPrayerLocationsStore _savedLocationsStore;
   SharedPreferences? _prefs;
   int _locationRequestGeneration = 0;
@@ -56,7 +63,7 @@ class SettingsProvider extends ChangeNotifier {
   bool _isAutoLocation = true;
   double _latitude = 24.7136; // افتراضي مؤقت حتى يكتشف الجهاز بلدك ومدينتك
   double _longitude = 46.6753;
-  String _cityName = "جاري تحديد مدينتك وبلدك...";
+  String _cityName = 'لم تُحدّد مدينة بعد';
   String _locationSourceLabel = 'إحداثيات مؤقتة غير مؤكدة';
   bool _hasConfirmedLocation = false;
   bool _isDetectingLocation = false;
@@ -67,6 +74,7 @@ class SettingsProvider extends ChangeNotifier {
   bool _autoMuteDuringPrayer = false;
   bool _isInitialized = false;
   bool _firstRunSetupCompleted = false;
+  bool _networkLocationFallbackConsent = false;
   bool? _lastPublishedNightMode;
 
   // 200 تأثير تفاعلي للمس وحركة المؤشر والماوس
@@ -181,6 +189,7 @@ class SettingsProvider extends ChangeNotifier {
   bool get isInitialized => _isInitialized;
   bool get shouldShowFirstRunSetup =>
       _isInitialized && !_firstRunSetupCompleted;
+  bool get hasNetworkLocationFallbackConsent => _networkLocationFallbackConsent;
 
   bool get touchEffectsEnabled => _touchEffectsEnabled;
   int get touchEffectNumber => _touchEffectNumber;
@@ -237,6 +246,8 @@ class SettingsProvider extends ChangeNotifier {
     final hadExistingPreferences = _prefs!.getKeys().isNotEmpty;
     _firstRunSetupCompleted =
         _prefs!.getBool('first_run_setup_v1') ?? hadExistingPreferences;
+    _networkLocationFallbackConsent =
+        _prefs!.getBool('network_location_fallback_consent_v1') ?? false;
     if (_firstRunSetupCompleted) {
       _prefs!.setBool('first_run_setup_v1', true);
     }
@@ -318,7 +329,9 @@ class SettingsProvider extends ChangeNotifier {
         savedCity != null &&
         savedCity.trim().isNotEmpty &&
         savedCity != "الموقع الحالي المكتشف (GPS)" &&
-        !savedCity.contains('جاري');
+        !savedCity.contains('جار') &&
+        !savedCity.contains('تحديد') &&
+        !savedCity.contains('لم تُحدّد');
     if (hasSavedLocation) {
       _cityName = savedCity;
       _hasConfirmedLocation = true;
@@ -330,9 +343,7 @@ class SettingsProvider extends ChangeNotifier {
           ? 'موقع محفوظ سابقاً؛ قد يتغير بعد التحديث'
           : 'مدينة مختارة يدوياً';
     } else {
-      _cityName = _isAutoLocation
-          ? 'جارٍ تحديد موقعك تلقائياً...'
-          : 'لم تُحدّد مدينة بعد';
+      _cityName = 'لم تُحدّد مدينة بعد';
       _locationSourceLabel = 'إحداثيات مؤقتة غير مؤكدة';
       _hasConfirmedLocation = false;
       _lastLocationStatus = 'موقع غير مؤكد';
@@ -378,7 +389,10 @@ class SettingsProvider extends ChangeNotifier {
 
     // Do not request location permission before the first-run setup explains it.
     if (_isAutoLocation && _firstRunSetupCompleted) {
-      Future.microtask(() => refreshCurrentLocation(silent: true));
+      Future.microtask(() => refreshCurrentLocation(
+            silent: true,
+            allowNetworkFallback: _networkLocationFallbackConsent,
+          ));
     }
   }
 
@@ -397,7 +411,9 @@ class SettingsProvider extends ChangeNotifier {
         longitude == null ||
         name == null ||
         name.trim().isEmpty ||
-        name.contains('جاري')) {
+        name.contains('جار') ||
+        name.contains('تحديد') ||
+        name.contains('لم تُحدّد')) {
       return;
     }
     final isAutomatic = prefs.getBool('auto_loc') ?? true;
@@ -647,8 +663,10 @@ class SettingsProvider extends ChangeNotifier {
   }
 
   /// كشف الموقع الجغرافي الحالي واسم المدينة والبلد دون تعليق
-  Future<DetectedLocationResult> refreshCurrentLocation(
-      {bool silent = false}) async {
+  Future<DetectedLocationResult> refreshCurrentLocation({
+    bool silent = false,
+    bool allowNetworkFallback = false,
+  }) async {
     if (_isDetectingLocation) {
       return DetectedLocationResult(
         succeeded: false,
@@ -670,7 +688,10 @@ class SettingsProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      var result = await _locationDetector().timeout(
+      final detector = allowNetworkFallback && _networkLocationFallbackConsent
+          ? _networkLocationDetector
+          : _locationDetector;
+      var result = await detector().timeout(
         const Duration(seconds: 25),
       );
       if (requestGeneration != _locationRequestGeneration) {
@@ -741,6 +762,7 @@ class SettingsProvider extends ChangeNotifier {
         _rescheduleNotifications();
         return result;
       } else {
+        if (!_hasConfirmedLocation) _cityName = 'لم تُحدّد مدينة بعد';
         _lastLocationError = result.errorMessage ??
             (result.succeeded
                 ? 'الإحداثيات المستلمة خارج نطاق الموقع الجغرافي الصحيح.'
@@ -755,6 +777,7 @@ class SettingsProvider extends ChangeNotifier {
         return _supersededLocationResult();
       }
       _isDetectingLocation = false;
+      if (!_hasConfirmedLocation) _cityName = 'لم تُحدّد مدينة بعد';
       _lastLocationError = e.toString().contains('TimeoutException')
           ? 'انتهت مهلة تحديد الموقع. يمكنك اختيار المدينة يدوياً.'
           : 'تعذر الاتصال بخدمة الموقع حالياً';
@@ -769,6 +792,14 @@ class SettingsProvider extends ChangeNotifier {
         errorMessage: _lastLocationError,
       );
     }
+  }
+
+  /// Called only after the user accepts the Arabic network-location notice.
+  Future<DetectedLocationResult>
+      confirmNetworkLocationConsentAndRefresh() async {
+    _networkLocationFallbackConsent = true;
+    await _prefs?.setBool('network_location_fallback_consent_v1', true);
+    return refreshCurrentLocation(allowNetworkFallback: true);
   }
 
   DetectedLocationResult _supersededLocationResult() => DetectedLocationResult(
@@ -793,6 +824,7 @@ class SettingsProvider extends ChangeNotifier {
       _lastLocationStatus = _hasConfirmedLocation
           ? 'تم تثبيت الموقع الحالي؛ لن يُحدّث تلقائياً'
           : 'الموقع المؤقت غير مؤكد؛ اختر مدينة يدوياً';
+      if (!_hasConfirmedLocation) _cityName = 'لم تُحدّد مدينة بعد';
     } else {
       _lastLocationStatus = 'بانتظار تحديث الموقع تلقائياً';
     }
@@ -1118,6 +1150,7 @@ class SettingsProvider extends ChangeNotifier {
     if (!_hasConfirmedLocation) {
       // Do not request location automatically after the user skips setup.
       setAutomaticLocationEnabled(false);
+      _cityName = 'لم تُحدّد مدينة بعد';
     }
     await _prefs?.setBool('first_run_setup_v1', true);
     notifyListeners();

@@ -21,6 +21,7 @@ import 'game_journey_screen.dart';
 import 'hasanat_store_screen.dart';
 import 'prayer_stats_screen.dart';
 import 'backup_screen.dart';
+import 'privacy_data_screen.dart';
 import '../providers/hoor_companion_provider.dart';
 import '../providers/settings_provider.dart';
 import '../theme/islamic_theme.dart';
@@ -881,6 +882,19 @@ class _FirdawsMorePageState extends State<FirdawsMorePage> {
         subtitle: 'صدّر بياناتك أو استعدها.',
         searchTerms: const ['النسخ', 'الاحتياطي', 'تصدير', 'استعادة', 'بيانات'],
         onTap: () => open(const BackupScreen()),
+      ),
+      _ActivityDoorData(
+        icon: Icons.privacy_tip_outlined,
+        title: 'الخصوصية والبيانات',
+        subtitle: 'تحكم في حذف بيانات الألعاب أو تحدي العائلة فقط.',
+        searchTerms: const [
+          'الخصوصية',
+          'حذف البيانات',
+          'مسح البيانات',
+          'الألعاب',
+          'تحدي العائلة',
+        ],
+        onTap: () => open(const PrivacyDataScreen()),
       ),
       _ActivityDoorData(
         icon: Icons.person_outline_rounded,

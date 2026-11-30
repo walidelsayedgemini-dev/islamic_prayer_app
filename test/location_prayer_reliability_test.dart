@@ -176,6 +176,101 @@ void main() {
       settings.dispose();
       LocationClock.setZoneId(null);
     });
+
+    test('network fallback runs only after explicit consent', () async {
+      SharedPreferences.setMockInitialValues({'auto_loc': false});
+      var gpsOnlyCalls = 0;
+      var networkCalls = 0;
+      const unavailable = DetectedLocationResult(
+        succeeded: false,
+        cityArabic: '',
+        countryArabic: '',
+        displayName: '',
+        sourceLabel: 'تعذر التحديد',
+        errorMessage: 'لم يتوفر GPS',
+      );
+      final settings = SettingsProvider(
+        locationDetector: () async {
+          gpsOnlyCalls++;
+          return unavailable;
+        },
+        networkLocationDetector: () async {
+          networkCalls++;
+          return const DetectedLocationResult(
+            succeeded: true,
+            latitude: 30.0444,
+            longitude: 31.2357,
+            cityArabic: 'القاهرة',
+            countryArabic: 'مصر',
+            displayName: 'القاهرة، مصر',
+            sourceLabel: 'الشبكة',
+          );
+        },
+      );
+      await settings.init();
+
+      await settings.refreshCurrentLocation();
+      expect(gpsOnlyCalls, 1);
+      expect(networkCalls, 0);
+
+      await settings.refreshCurrentLocation(allowNetworkFallback: true);
+      expect(gpsOnlyCalls, 2);
+      expect(networkCalls, 0);
+
+      final networkResult =
+          await settings.confirmNetworkLocationConsentAndRefresh();
+      final prefs = await SharedPreferences.getInstance();
+      expect(networkResult.succeeded, isTrue);
+      expect(networkCalls, 1);
+      expect(settings.hasNetworkLocationFallbackConsent, isTrue);
+      expect(prefs.getBool('network_location_fallback_consent_v1'), isTrue);
+      settings.dispose();
+    });
+
+    test('a denied location request can recover on the next user attempt',
+        () async {
+      SharedPreferences.setMockInitialValues({'auto_loc': false});
+      var attempts = 0;
+      final settings = SettingsProvider(
+        locationDetector: () async {
+          attempts++;
+          if (attempts == 1) {
+            return const DetectedLocationResult(
+              succeeded: false,
+              cityArabic: '',
+              countryArabic: '',
+              displayName: '',
+              sourceLabel: 'GPS مرفوض',
+              errorMessage: 'لم يُسمح بإذن الموقع',
+            );
+          }
+          return const DetectedLocationResult(
+            succeeded: true,
+            latitude: 51.5074,
+            longitude: -0.1278,
+            cityArabic: 'لندن',
+            countryArabic: 'بريطانيا',
+            displayName: 'لندن، بريطانيا',
+            sourceLabel: 'GPS',
+          );
+        },
+      );
+      await settings.init();
+
+      final denied = await settings.refreshCurrentLocation();
+      expect(denied.succeeded, isFalse);
+      expect(settings.hasConfirmedLocation, isFalse);
+      expect(settings.cityName, 'لم تُحدّد مدينة بعد');
+      expect(settings.isDetectingLocation, isFalse);
+
+      final recovered = await settings.refreshCurrentLocation();
+      expect(recovered.succeeded, isTrue);
+      expect(settings.hasConfirmedLocation, isTrue);
+      expect(settings.cityName, 'لندن، بريطانيا');
+      expect(settings.isDetectingLocation, isFalse);
+      expect(settings.canSchedulePrayerAlerts, isTrue);
+      settings.dispose();
+    });
   });
 
   group('Prayer and notification reliability labels', () {

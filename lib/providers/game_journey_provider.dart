@@ -254,6 +254,33 @@ class GameJourneyProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Clears game-journey state and its sole persistent key. There is no
+  /// recovery snapshot for this provider, and unrelated preference keys are
+  /// not modified.
+  Future<void> clearPersonalProgress() async {
+    final prefs = _preferences ?? await _preferencesProvider();
+    _preferences = prefs;
+    final removed = await prefs.remove(storageKey);
+    if (!removed) {
+      throw StateError('Game journey progress was not removed from storage.');
+    }
+
+    _completedStageIds.clear();
+    _unlockedEmblemIds
+      ..clear()
+      ..add('emblem_starter');
+    _weeklyGameIds.clear();
+    _weeklyEngineIds.clear();
+    _weeklyClaimedQuestIds.clear();
+    _weekKey = _formatDate(_weekStart(_clock()));
+    _weeklyCompletedRounds = 0;
+    _equippedEmblemId = 'emblem_starter';
+    _preserveExistingSave = false;
+    _persistenceUnavailable = false;
+    _initialized = true;
+    notifyListeners();
+  }
+
   int questProgress(GameJourneyQuest quest) => switch (quest.metric) {
         JourneyQuestMetric.completedRounds => _weeklyCompletedRounds,
         JourneyQuestMetric.differentGames => _weeklyGameIds.length,

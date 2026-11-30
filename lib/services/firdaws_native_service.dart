@@ -113,14 +113,29 @@ class FirdawsNativeService {
     }
   }
 
-  Future<void> schedulePrayerAlarms(
+  Future<Map<String, dynamic>> schedulePrayerAlarms(
     List<Map<String, dynamic>> alarms,
   ) async {
-    if (!isAndroid) return;
+    if (!isAndroid) {
+      return const {
+        'scheduledCount': 0,
+        'storedFutureCount': 0,
+        'lastPlacedCount': 0,
+        'lastPlacedExactCount': 0,
+        'lastPlacedInexactCount': 0,
+        'lastPlacementExact': false,
+        'lastPlacementUsesInexactFallback': false,
+      };
+    }
     try {
-      await _channel.invokeMethod('schedulePrayerAlarms', {'alarms': alarms});
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'schedulePrayerAlarms',
+        {'alarms': alarms},
+      );
+      return result ?? const {};
     } catch (e) {
       debugPrint('Native schedulePrayerAlarms error: $e');
+      return const {};
     }
   }
 
@@ -216,6 +231,12 @@ class FirdawsNativeService {
         'ignoringBatteryOptimizations': true,
         'canDrawOverlays': true,
         'scheduledCount': 0,
+        'storedFutureCount': 0,
+        'lastPlacedCount': 0,
+        'lastPlacedExactCount': 0,
+        'lastPlacedInexactCount': 0,
+        'lastPlacementExact': false,
+        'lastPlacementUsesInexactFallback': false,
       };
     }
     try {

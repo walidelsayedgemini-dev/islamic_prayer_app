@@ -4,6 +4,8 @@ import 'dart:convert';
 /// with one of these types may ever be restored.
 enum BackupValueKind { boolean, integer, decimal, string, stringList }
 
+enum BackupCategory { prayerWorship, games, learning, preferences }
+
 class BackupBundle {
   const BackupBundle({
     required this.version,
@@ -21,6 +23,105 @@ class BackupBundle {
   static const int maximumPlainStringBytes = 8192;
   static const int maximumListItems = 5000;
   static const int maximumListItemLength = 512;
+  static const Set<BackupCategory> allCategories = {
+    BackupCategory.prayerWorship,
+    BackupCategory.games,
+    BackupCategory.learning,
+    BackupCategory.preferences,
+  };
+
+  static const Map<BackupCategory, String> categoryLabels = {
+    BackupCategory.prayerWorship: 'الصلاة والعبادة',
+    BackupCategory.games: 'الألعاب',
+    BackupCategory.learning: 'التعلّم والقراءة',
+    BackupCategory.preferences: 'التفضيلات',
+  };
+
+  static const Map<BackupCategory, String> categoryDescriptions = {
+    BackupCategory.prayerWorship:
+        'سجلات الصلاة والتسبيح والورد والختمة، دون الملاحظات اليومية.',
+    BackupCategory.games:
+        'تقدّم الألعاب والمراحل والشارات ومقاييس اللعب المحلية.',
+    BackupCategory.learning:
+        'تقدّم القراءة والتعلّم والإشارات المرجعية والاختبارات.',
+    BackupCategory.preferences:
+        'المظهر وإمكانية الوصول وطريقة حساب الصلاة وإزاحاتها.',
+  };
+
+  static const Map<BackupCategory, Set<String>> keysByCategory = {
+    BackupCategory.prayerWorship: {
+      'firdaws_prayer_logs',
+      'firdaws_total_dhikr',
+      'firdaws_istighfar_count',
+      'firdaws_salawat_count',
+      'tasbih_daily_v1',
+      'quran_wird_goal_pages',
+      'quran_wird_today_v1',
+      'quran_khatma_plan_v1',
+    },
+    BackupCategory.games: {
+      'firdaws_mission_progress',
+      'firdaws_unlocked_titles',
+      'firdaws_claimed_competitions',
+      'firdaws_missions_total',
+      'firdaws_competitions_won',
+      'firdaws_competition_points',
+      'firdaws_best_streak',
+      'firdaws_game_journey_v1',
+      'firdaws_arena_experience_v1',
+      'hasanat_balance_v1',
+      'hasanat_lifetime_v1',
+      'hasanat_owned_skins_v1',
+      'hasanat_equipped_skins_v1',
+      'hasanat_event_metrics_v1',
+      'hasanat_claimed_missions_v1',
+      'hasanat_unlocked_events_v1',
+      'hasanat_active_event_v1',
+      'hasanat_ledger_v1',
+    },
+    BackupCategory.learning: {
+      'firdaws_read_surahs',
+      'jannati_investment_counts_v1',
+      'jannati_cycle_progress_v1',
+      'jannati_daily_date_v1',
+      'jannati_daily_checked_v1',
+      'jannati_qa_bookmarks_v1',
+      'jannati_best_quiz_v1',
+      'jannati_quiz_count_v1',
+      'jannati_deed_logs_v1',
+      'jannati_bonus_points_v1',
+      'jannati_hadith_reads_count_v1',
+      'jannati_hadith_read_ids_v1',
+      'jannati_tasbih_orchard_trees_v1',
+      'jannati_tasbih_growth_v1',
+      'jannati_last_tasbih_tree_v1',
+      'quran_bookmarks_v1',
+    },
+    BackupCategory.preferences: {
+      'calc_method',
+      'madhab',
+      'theme',
+      'app_font',
+      'brightness_mode',
+      'comfort_v1_text_scale',
+      'comfort_v1_high_contrast',
+      'comfort_v1_reduce_motion',
+      'jannati_scenery_idx_100',
+      'jannati_scenery_autocycle_v2',
+      'tasbih_backdrop_idx_30',
+      'ambient_sparkles_enabled',
+      'ambient_shape_preset_idx',
+      'touch_fx_enabled',
+      'touch_fx_number',
+      'touch_fx_autocycle',
+      'offset_fajr',
+      'offset_dhuhr',
+      'offset_asr',
+      'offset_maghrib',
+      'offset_isha',
+      'quran_khatma_auto_record_on_save_v1',
+    },
+  };
 
   /// Deliberately excludes SharedPreferences internals, account/profile/private
   /// text, location (including offset-profile coordinate keys), audio and
@@ -120,6 +221,19 @@ class BackupBundle {
 
   int get entryCount => values.length;
 
+  static Set<String> keysForCategory(BackupCategory category) =>
+      keysByCategory[category] ?? const {};
+
+  static Set<String> keysForCategories(Set<BackupCategory> categories) =>
+      categories.expand(keysForCategory).toSet();
+
+  static BackupCategory? categoryForKey(String key) {
+    for (final entry in keysByCategory.entries) {
+      if (entry.value.contains(key)) return entry.key;
+    }
+    return null;
+  }
+
   Map<String, Object?> toPlainJson() => {
         'app': appId,
         'version': currentVersion,
@@ -127,20 +241,28 @@ class BackupBundle {
         'encrypted': false,
         'data': {
           for (final entry in values.entries)
-            entry.key: _encodeValue(entry.key, entry.value),
+            entry.key:
+                _encodeValue(entry.key, _redactValue(entry.key, entry.value)),
         },
       };
 
   String toPlainText() => jsonEncode(toPlainJson());
 
-  static BackupBundle capture(Map<String, Object?> preferences,
-      {DateTime? exportedAt}) {
+  static BackupBundle capture(
+    Map<String, Object?> preferences, {
+    DateTime? exportedAt,
+    Set<BackupCategory> categories = allCategories,
+  }) {
     final safeValues = <String, Object?>{};
+    final selectedKeys = keysForCategories(categories);
     for (final key in allowedPreferenceKinds.keys) {
+      if (!selectedKeys.contains(key)) continue;
       if (!preferences.containsKey(key)) continue;
       final value = preferences[key];
       _validatePreferenceValue(key, value);
-      safeValues[key] = _copyValue(value!);
+      final redacted = _redactValue(key, value!);
+      _validatePreferenceValue(key, redacted);
+      safeValues[key] = _copyValue(redacted!);
     }
     final bundle = BackupBundle(
       version: currentVersion,
@@ -209,7 +331,9 @@ class BackupBundle {
       }
       final value = _decodeValue(key, item, expectedKind);
       _validatePreferenceValue(key, value);
-      values[key] = _copyValue(value!);
+      final redacted = _redactValue(key, value!);
+      _validatePreferenceValue(key, redacted);
+      values[key] = _copyValue(redacted!);
     }
     return BackupBundle(
       version: version,
@@ -330,4 +454,24 @@ class BackupBundle {
 
   static Object _copyValue(Object value) =>
       value is List<String> ? List<String>.unmodifiable(value) : value;
+
+  /// Prayer record data remains useful for restore, but free-form notes are
+  /// private. Remove that field at every nesting depth, including old bundles.
+  static Object? _redactValue(String key, Object? value) {
+    if (key != 'firdaws_prayer_logs') return value;
+    final parsed = jsonDecode(value as String);
+    return jsonEncode(_redactJsonNotes(parsed));
+  }
+
+  static Object? _redactJsonNotes(Object? value) {
+    if (value is Map) {
+      return <String, Object?>{
+        for (final entry in value.entries)
+          if (entry.key is String && entry.key != 'dailyNote')
+            entry.key as String: _redactJsonNotes(entry.value),
+      };
+    }
+    if (value is List) return value.map(_redactJsonNotes).toList();
+    return value;
+  }
 }

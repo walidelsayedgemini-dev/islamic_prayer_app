@@ -377,12 +377,15 @@ class ParadiseSection extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                title,
-                softWrap: true,
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  height: 1.28,
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  softWrap: true,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    height: 1.28,
+                  ),
                 ),
               ),
             ),

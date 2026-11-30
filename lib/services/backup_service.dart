@@ -112,6 +112,7 @@ class BackupService {
     String? password,
     SharedPreferences? preferences,
     DateTime? now,
+    Set<BackupCategory> categories = BackupBundle.allCategories,
   }) async {
     if (password != null && password.length < minimumPasswordLength) {
       throw const FormatException('استخدم كلمة مرور من 12 محرفاً على الأقل.');
@@ -123,7 +124,11 @@ class BackupService {
       if (value != null) values[key] = value;
     }
     final timestamp = (now ?? DateTime.now()).toUtc();
-    final bundle = BackupBundle.capture(values, exportedAt: timestamp);
+    final bundle = BackupBundle.capture(
+      values,
+      exportedAt: timestamp,
+      categories: categories,
+    );
     final raw = password == null
         ? bundle.toPlainText()
         : await _encryptBundle(bundle, password);

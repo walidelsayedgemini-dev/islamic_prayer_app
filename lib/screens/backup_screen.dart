@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/backup_bundle.dart';
 import '../services/backup_service.dart';
 import '../widgets/calm_ui.dart';
 
@@ -18,6 +19,9 @@ class _BackupScreenState extends State<BackupScreen> {
       TextEditingController();
   bool _busy = false;
   bool _encryptExport = false;
+  final Set<BackupCategory> _selectedCategories = {
+    ...BackupBundle.allCategories,
+  };
   DateTime? _lastBackup;
   bool _reminderEnabled = false;
   bool _loadedBackupInfo = false;
@@ -57,7 +61,73 @@ class _BackupScreenState extends State<BackupScreen> {
       ? error.message.toString()
       : 'حدث خطأ غير متوقع؛ لم تُرسل بياناتك إلى أي خادم.';
 
+  String get _selectedCategorySummary => _selectedCategories.isEmpty
+      ? 'لم تُحدّد فئات'
+      : _selectedCategories
+          .map((category) => BackupBundle.categoryLabels[category]!)
+          .join('، ');
+
+  Future<bool> _confirmPlaintextExport() async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              title: const Text('تأكيد نسخ نسخة غير مشفّرة'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'سيُنسخ النص الكامل للنسخة إلى الحافظة دون تشفير. '
+                      'قد تتمكن التطبيقات الأخرى من قراءة الحافظة؛ احفظ النص في مكان خاص واحذفه منها بعد الاستخدام.',
+                    ),
+                    const SizedBox(height: 12),
+                    const Text('النطاق الدقيق لهذه النسخة:'),
+                    const SizedBox(height: 6),
+                    for (final category in BackupCategory.values)
+                      if (_selectedCategories.contains(category))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Text(
+                            '• ${BackupBundle.categoryLabels[category]} '
+                            '(${BackupBundle.keysForCategory(category).length} مفاتيح): '
+                            '${BackupBundle.categoryDescriptions[category]}',
+                          ),
+                        ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'لا تشمل النسخة الأسماء أو الصور أو الملف الشخصي أو الموقع أو الأسرار. '
+                      'تُحذف ملاحظات الصلاة اليومية من سجل الصلاة.',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(false),
+                  child: const Text('إلغاء'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: const Text('أوافق وأنسخ النص غير المشفّر'),
+                ),
+              ],
+            ),
+          ),
+        ) ??
+        false;
+  }
+
   Future<void> _export() async {
+    if (_selectedCategories.isEmpty) {
+      _snack('اختر فئة واحدة على الأقل للتصدير.');
+      return;
+    }
     final password = _encryptExport ? _passwordController.text : null;
     if (_encryptExport) {
       if (password == null ||
@@ -71,12 +141,19 @@ class _BackupScreenState extends State<BackupScreen> {
       }
     }
 
+    if (password == null) {
+      final confirmed = await _confirmPlaintextExport();
+      if (!confirmed || !mounted) return;
+    }
+
     setState(() => _busy = true);
     try {
-      final json = await BackupService.exportBackup(password: password);
+      final json = await BackupService.exportBackup(
+        password: password,
+        categories: Set.unmodifiable(_selectedCategories),
+      );
       await Clipboard.setData(ClipboardData(text: json));
       await BackupService.markSuccessfulExport();
-      _controller.text = json;
       await _loadInfo();
       _snack(password == null
           ? 'نُسخت النسخة غير المشفّرة. احفظها في مكان خاص؛ من يملكها يستطيع قراءتها.'
@@ -219,9 +296,68 @@ class _BackupScreenState extends State<BackupScreen> {
             CalmCard(
               child: Text(
                 'تُحفظ النسخة كنص على جهازك أو في الحافظة فقط؛ لا يوجد رفع أو مزامنة سحابية. '
-                'يشمل التصدير قائمة محددة من سجلات الصلاة والتقدّم والإشارات المرجعية وبعض التفضيلات. '
-                'لا تُصدّر مفاتيح النظام أو بيانات الموقع والإحداثيات أو إعدادات التنبيه والصوت أو الملف الشخصي والملاحظات الخاصة.',
+                'اختر فئات الصلاة والعبادة، والألعاب، والتعلّم، والتفضيلات كلّاً على حدة. '
+                'ملاحظات الصلاة اليومية تُحذف من النسخة حتى مع تضمين سجل الصلاة. '
+                'لا تُصدّر الأسماء أو الصور أو الملف الشخصي أو الموقع أو الإحداثيات أو إعدادات التنبيه والصوت أو الأسرار.',
                 style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
+              ),
+            ),
+            const SizedBox(height: 14),
+            CalmCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'اختر نطاق النسخة',
+                    style: theme.textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'المحدد: $_selectedCategorySummary',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  for (final category in BackupCategory.values)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _selectedCategories.contains(category),
+                      onChanged: _busy
+                          ? null
+                          : (selected) => setState(() {
+                                if (selected == true) {
+                                  _selectedCategories.add(category);
+                                } else {
+                                  _selectedCategories.remove(category);
+                                }
+                              }),
+                      title: Text(BackupBundle.categoryLabels[category]!),
+                      subtitle: Text(
+                        '${BackupBundle.categoryDescriptions[category]} '
+                        '(${BackupBundle.keysForCategory(category).length} مفاتيح ممكنة)',
+                      ),
+                      controlAffinity: ListTileControlAffinity.leading,
+                    ),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('عرض المفاتيح الدقيقة لكل فئة'),
+                    children: [
+                      for (final category in BackupCategory.values)
+                        if (_selectedCategories.contains(category))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Text(
+                                '${BackupBundle.categoryLabels[category]}: '
+                                '${BackupBundle.keysForCategory(category).join(', ')}',
+                                textDirection: TextDirection.ltr,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ),
+                          ),
+                    ],
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 14),
@@ -312,7 +448,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 ),
               ),
             FilledButton.icon(
-              onPressed: _busy ? null : _export,
+              onPressed: _busy || _selectedCategories.isEmpty ? null : _export,
               icon: const Icon(Icons.copy_all_rounded),
               label: Text(_encryptExport
                   ? 'إنشاء نسخة مشفّرة ونسخها'

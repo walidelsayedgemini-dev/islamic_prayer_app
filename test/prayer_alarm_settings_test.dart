@@ -1,5 +1,4 @@
 import 'package:adhan/adhan.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -8,8 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:islamic_prayer_app/models/prayer_alarm_preference.dart';
 import 'package:islamic_prayer_app/providers/settings_provider.dart';
-import 'package:islamic_prayer_app/services/prayer_reliability_labels.dart';
 import 'package:islamic_prayer_app/screens/prayer_setup_screen.dart';
+import 'package:islamic_prayer_app/services/location_service.dart';
+import 'package:islamic_prayer_app/services/prayer_reliability_labels.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -89,6 +89,54 @@ void main() {
     settings.dispose();
   });
 
+  test('new installation does not start a location lookup before user action',
+      () async {
+    var detectorCalls = 0;
+    final settings = SettingsProvider(
+      locationDetector: () async {
+        detectorCalls++;
+        return const DetectedLocationResult(
+          succeeded: false,
+          cityArabic: '',
+          countryArabic: '',
+          displayName: '',
+          sourceLabel: 'تعذر التحديد',
+        );
+      },
+    );
+
+    await settings.init();
+
+    expect(detectorCalls, 0);
+    expect(settings.isDetectingLocation, isFalse);
+    expect(settings.hasConfirmedLocation, isFalse);
+    expect(settings.cityName, 'لم تُحدّد مدينة بعد');
+    settings.dispose();
+  });
+
+  test('skipping setup clears a stale location loading label', () async {
+    SharedPreferences.setMockInitialValues({
+      'first_run_setup_v1': false,
+      'auto_loc': true,
+      'lat': 24.7136,
+      'lng': 46.6753,
+      'city_name': 'جارٍ تحديد موقعك تلقائياً...',
+    });
+    final settings = SettingsProvider();
+
+    await settings.init();
+    expect(settings.hasConfirmedLocation, isFalse);
+    expect(settings.cityName, 'لم تُحدّد مدينة بعد');
+
+    await settings.completeFirstRunSetup();
+
+    expect(settings.isAutoLocation, isFalse);
+    expect(settings.isDetectingLocation, isFalse);
+    expect(settings.hasConfirmedLocation, isFalse);
+    expect(settings.cityName, 'لم تُحدّد مدينة بعد');
+    settings.dispose();
+  });
+
   test('all exposed prayer calculation methods can be selected and saved',
       () async {
     final settings = SettingsProvider();
@@ -143,8 +191,9 @@ void main() {
       matching: find.byType(DropdownButton<CalculationMethod>),
     );
     expect(dropdown, findsOneWidget);
-    final methodButton =
-        tester.widget<DropdownButton<CalculationMethod>>(dropdown);
+    final methodButton = tester.widget<DropdownButton<CalculationMethod>>(
+      dropdown,
+    );
     expect(methodButton.isExpanded, isTrue);
     expect(methodButton.items, isNotNull);
     expect(methodButton.items!.any((item) => item.value == selectedMethod),
@@ -180,15 +229,15 @@ void main() {
     await tester.pump();
     expect(settings.shouldShowFirstRunSetup, isFalse);
     expect(settings.isAutoLocation, isFalse);
+    expect(settings.cityName, 'لم تُحدّد مدينة بعد');
+    expect(settings.hasConfirmedLocation, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     settings.dispose();
   });
 
   testWidgets(
-      'first-run keeps notification and adhan-test actions disabled until location confirmation',
+      'first-run defers notification permissions and adhan tests to settings',
       (WidgetTester tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final settings = SettingsProvider();
     await settings.init();
 
@@ -201,48 +250,47 @@ void main() {
     await tester.pump();
 
     expect(settings.canSchedulePrayerAlerts, isFalse);
-    expect(
-      find.textContaining('لن تُجدول تنبيهات الصلاة حتى تؤكد الموقع.'),
-      findsOneWidget,
-    );
-    expect(
-      tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'تفعيل الإشعارات الآن'),
-          )
-          .onPressed,
-      isNull,
-    );
-    expect(
-      tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'جدولة اختبار بعد دقيقة'),
-          )
-          .onPressed,
-      isNull,
-    );
-
-    settings.setManualLocation(30.0444, 31.2357, 'القاهرة، مصر');
-    await tester.pump();
-    expect(settings.canSchedulePrayerAlerts, isTrue);
-    expect(
-      tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'تفعيل الإشعارات الآن'),
-          )
-          .onPressed,
-      isNotNull,
-    );
-    expect(
-      tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'جدولة اختبار بعد دقيقة'),
-          )
-          .onPressed,
-      isNotNull,
-    );
+    expect(find.text('٢. تنبيهات الأذان'), findsNothing);
+    expect(find.text('تفعيل الإشعارات الآن'), findsNothing);
+    expect(find.text('جدولة اختبار بعد دقيقة'), findsNothing);
+    expect(find.textContaining('المنبه الدقيق'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     settings.dispose();
-    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('compact first-run layout stays reachable in RTL',
+      (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 520));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final settings = SettingsProvider();
+    await settings.init();
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SettingsProvider>.value(
+        value: settings,
+        child: const MaterialApp(home: PrayerSetupScreen()),
+      ),
+    );
+    await tester.pump();
+
+    final rtlDirection = find.descendant(
+      of: find.byType(PrayerSetupScreen),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Directionality &&
+            widget.textDirection == TextDirection.rtl,
+      ),
+    );
+    expect(rtlDirection, findsOneWidget);
+    final skipButton = find.text('المتابعة لاحقًا دون ضبط الآن');
+    await tester.ensureVisible(skipButton);
+    await tester.tap(skipButton);
+    await tester.pump();
+    await tester.pump();
+
+    expect(settings.shouldShowFirstRunSetup, isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    settings.dispose();
   });
 }

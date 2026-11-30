@@ -126,8 +126,7 @@ class MainActivity : FlutterActivity() {
 
                 "schedulePrayerAlarms" -> {
                     val alarms = call.argument<List<Map<String, Any>>>("alarms") ?: emptyList()
-                    AdhanAlarmScheduler.saveAndSchedule(this, alarms)
-                    result.success(true)
+                    result.success(AdhanAlarmScheduler.saveAndSchedule(this, alarms))
                 }
 
                 "scheduleTestAdhan" -> {
@@ -188,15 +187,14 @@ class MainActivity : FlutterActivity() {
                     }
                     val notifEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
                     val overlayEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
-                    result.success(
-                        mapOf(
-                            "canScheduleExactAlarms" to canExact,
-                            "notificationsEnabled" to notifEnabled,
-                            "ignoringBatteryOptimizations" to ignoringBattery,
-                            "canDrawOverlays" to overlayEnabled,
-                            "scheduledCount" to AdhanAlarmScheduler.getScheduledFutureCount(this)
-                        )
+                    val diagnostics = mutableMapOf<String, Any>(
+                        "canScheduleExactAlarms" to canExact,
+                        "notificationsEnabled" to notifEnabled,
+                        "ignoringBatteryOptimizations" to ignoringBattery,
+                        "canDrawOverlays" to overlayEnabled,
                     )
+                    diagnostics.putAll(AdhanAlarmScheduler.getPlacementDiagnostics(this))
+                    result.success(diagnostics)
                 }
 
                 "requestExactAlarmPermission" -> {

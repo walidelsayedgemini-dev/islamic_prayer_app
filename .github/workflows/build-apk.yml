@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
 
 jobs:
-  android:
-    name: Android — analyze, test, emulator smoke, release APK
-    runs-on: ubuntu-latest
+  android_build_test:
+    name: Android — analyze, test, release APK
+    runs-on: ubuntu-24.04
     timeout-minutes: 50
 
     steps:
@@ -22,6 +22,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Cache Gradle dependencies
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -37,12 +40,33 @@ jobs:
           python3 tool/optimize_images.py
 
       - name: Accept Android SDK licenses and ensure SDK 36
+        shell: bash
         run: |
-          SDKMANAGER=$(command -v sdkmanager || find "$ANDROID_HOME" -name sdkmanager -type f 2>/dev/null | head -n 1)
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses > /dev/null || true
-            "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" || true
+          set -euo pipefail
+          if [[ -z "${ANDROID_HOME:-}" || ! -d "$ANDROID_HOME" ]]; then
+            echo "ANDROID_HOME is unset or does not point to an installed Android SDK." >&2
+            exit 1
           fi
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [[ -z "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          fi
+          if [[ -z "$SDKMANAGER" || ! -x "$SDKMANAGER" ]]; then
+            echo "Android SDK setup failed: sdkmanager was not found under ANDROID_HOME/cmdline-tools." >&2
+            exit 1
+          fi
+
+          echo "Using SDK manager: $SDKMANAGER"
+          set +e
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          sdkmanager_status=${PIPESTATUS[1]}
+          set -e
+          if (( sdkmanager_status != 0 )); then
+            echo "Android SDK setup failed while accepting licenses (sdkmanager exit $sdkmanager_status)." >&2
+            exit "$sdkmanager_status"
+          fi
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Get locked Flutter dependencies
         run: flutter pub get --enforce-lockfile
@@ -52,21 +76,6 @@ jobs:
 
       - name: Run Flutter unit and widget tests
         run: flutter test
-
-      - name: Enable KVM group permissions for Android Emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Run Android Emulator smoke and performance probe
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          profile: pixel_2
-          script: flutter test integration_test/performance_smoke_test.dart -d emulator-5554
 
       - name: Prepare optional Android store signing
         id: android_signing
@@ -128,6 +137,139 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  android_emulator_smoke:
+    name: Android — emulator integration smoke (blocking)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache Gradle dependencies
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: Get locked Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Accept Android SDK licenses and ensure SDK 35
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_HOME:-}" || ! -d "$ANDROID_HOME" ]]; then
+            echo "ANDROID_HOME is unset or does not point to an installed Android SDK." >&2
+            exit 1
+          fi
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [[ -z "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          fi
+          if [[ -z "$SDKMANAGER" || ! -x "$SDKMANAGER" ]]; then
+            echo "Android SDK setup failed: sdkmanager was not found under ANDROID_HOME/cmdline-tools." >&2
+            exit 1
+          fi
+
+          echo "Using SDK manager: $SDKMANAGER"
+          set +e
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          sdkmanager_status=${PIPESTATUS[1]}
+          set -e
+          if (( sdkmanager_status != 0 )); then
+            echo "Android SDK setup failed while accepting licenses (sdkmanager exit $sdkmanager_status)." >&2
+            exit "$sdkmanager_status"
+          fi
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Enable KVM group permissions for Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Prepare Android smoke diagnostics
+        run: mkdir -p artifacts/android-diagnostics
+
+      - name: Run Android Emulator smoke and performance probe
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          script: |
+            set -uo pipefail
+            attempt=1
+            while (( attempt <= 2 )); do
+              log="artifacts/android-diagnostics/performance-smoke-attempt-${attempt}.log"
+              echo "Running emulator integration smoke (attempt ${attempt}/2)."
+              if flutter test integration_test/performance_smoke_test.dart -d emulator-5554 >"$log" 2>&1; then
+                cat "$log"
+                exit 0
+              else
+                status=$?
+              fi
+              cat "$log"
+
+              # Retry only recognized pre-test transport/startup failures. A failed
+              # assertion, compilation error, or missing dependency/artifact is final.
+              if grep -Eiq 'Expected:|Actual:|Some tests failed|TestFailure|Failed assertion|Unresolved reference|Compilation failed|Could not find|No matching variant|not found:|e: .*\.kt(:[0-9]+)*|\.dart:[0-9]+:[0-9]+: Error:|Execution failed for task.*(compile|kapt|ksp)' "$log"; then
+                echo "Failure is an assertion, compiler, or missing-artifact error; not retrying." >&2
+                exit "$status"
+              fi
+              if (( attempt >= 2 )) || ! grep -Eiq 'Failed to start Dart Development Service|Dart Development Service.*(failed|error)|device offline|device not found|no devices/emulators found|Connection reset by peer|Connection timed out|Connection refused|Read timed out|Connect timed out|SocketTimeoutException|UnknownHostException|Temporary failure in name resolution|Could not GET .* (502|503|504)|Received status code (502|503|504)' "$log"; then
+                echo "Failure did not match a retryable transient startup/transport signature, or retry budget was exhausted." >&2
+                exit "$status"
+              fi
+
+              echo "Confirmed transient emulator/transport startup failure; retrying once after 10 seconds." >&2
+              sleep 10
+              attempt=$((attempt + 1))
+            done
+            exit 1
+
+      - name: Capture Android emulator diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p artifacts/android-diagnostics
+          {
+            echo "Captured at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Runner: ${RUNNER_OS:-unknown}"
+            echo "ANDROID_HOME: ${ANDROID_HOME:-unset}"
+            echo
+            echo "--- Flutter doctor ---"
+            flutter doctor -v
+          } > artifacts/android-diagnostics/environment.txt 2>&1
+          adb devices -l > artifacts/android-diagnostics/adb-devices.txt 2>&1
+          adb logcat -d -v threadtime > artifacts/android-diagnostics/logcat.txt 2>&1
+          if command -v emulator >/dev/null 2>&1; then
+            emulator -version > artifacts/android-diagnostics/emulator-version.txt 2>&1
+          fi
+
+      - name: Upload Android emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-diagnostics
+          path: artifacts/android-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14
+
   ios_simulator:
     name: iOS Simulator — unsigned build
     runs-on: macos-latest
@@ -155,7 +297,7 @@ jobs:
 
   web_validation:
     name: Secondary — web/offline shell validation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:

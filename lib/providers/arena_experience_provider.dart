@@ -118,6 +118,24 @@ class ArenaExperienceProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Deletes personal game learning/progress from memory and persistent state,
+  /// preserving arena presentation/accessibility controls. No prayer, worship,
+  /// location, alarm, or unrelated preference key is read or removed. This
+  /// provider has no recovery snapshot key.
+  Future<void> clearPersonalProgress() async {
+    await init();
+    if (_preserveExistingSave) {
+      throw StateError(
+        'Arena save format is unrecognized; refusing to overwrite it during scoped deletion.',
+      );
+    }
+    _tutorialsSeen.clear();
+    _outcomesByEngine.clear();
+    _preserveExistingSave = false;
+    await _persist(throwOnFailure: true);
+    notifyListeners();
+  }
+
   bool hasSeenTutorial(ArenaEngineType engine) =>
       _tutorialsSeen.contains(engine.name);
 
@@ -222,12 +240,17 @@ class ArenaExperienceProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _persist() async {
-    if (_preserveExistingSave) return;
+  Future<void> _persist({bool throwOnFailure = false}) async {
+    if (_preserveExistingSave) {
+      if (throwOnFailure) {
+        throw StateError('Arena progress was not cleared from local storage.');
+      }
+      return;
+    }
     try {
       final preferences = _preferences ?? await _preferencesProvider();
       _preferences = preferences;
-      await preferences.setString(
+      final saved = await preferences.setString(
         storageKey,
         jsonEncode({
           'version': 1,
@@ -243,8 +266,12 @@ class ArenaExperienceProvider extends ChangeNotifier {
           },
         }),
       );
+      if (!saved && throwOnFailure) {
+        throw StateError('Arena progress was not cleared from local storage.');
+      }
     } catch (_) {
       // Keep presentation settings best-effort and local-only.
+      if (throwOnFailure) rethrow;
     }
   }
 }

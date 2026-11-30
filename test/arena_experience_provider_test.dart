@@ -108,6 +108,21 @@ void main() {
     restored.dispose();
   });
 
+  test('scoped deletion refuses to overwrite an unrecognized arena save',
+      () async {
+    const rawSave = '{"version":2,"gameHapticsEnabled":false}';
+    await preferences.setString(ArenaExperienceProvider.storageKey, rawSave);
+    final experience = createProvider();
+    await experience.init();
+
+    await expectLater(
+      experience.clearPersonalProgress(),
+      throwsA(isA<StateError>()),
+    );
+    expect(preferences.getString(ArenaExperienceProvider.storageKey), rawSave);
+    experience.dispose();
+  });
+
   testWidgets('scheduled game actions keep their remaining delay while paused',
       (tester) async {
     final scheduler = ArenaMatchScheduler(
