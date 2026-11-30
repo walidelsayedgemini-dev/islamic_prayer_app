@@ -85,10 +85,15 @@ jobs:
               raise SystemExit('app_update.json has an invalid current release policy.')
           if re.fullmatch(r'\d+\.\d+\.\d+', current_version) is None:
               raise SystemExit('The update policy version must be numeric MAJOR.MINOR.PATCH.')
-          current_key = (tuple(int(part) for part in current_version.split('.')), current_build)
-          candidate_key = (tuple(int(part) for part in app_version.split('.')), build_number)
-          if candidate_key <= current_key:
-              raise SystemExit('The candidate must be newer than app_update.json before publishing.')
+          current_version_key = tuple(int(part) for part in current_version.split('.'))
+          candidate_version_key = tuple(int(part) for part in app_version.split('.'))
+          if candidate_version_key < current_version_key:
+              raise SystemExit('The candidate version must not be older than app_update.json.')
+          if build_number <= current_build:
+              raise SystemExit(
+                  'The Android build number must be greater than latestBuildNumber '
+                  'to ensure devices can install it as an update.'
+              )
 
           existing_tag = subprocess.run(
               ['git', 'ls-remote', '--tags', 'origin', f'refs/tags/{tag}'],
