@@ -22,6 +22,7 @@ import 'screens/main_navigation_screen.dart';
 import 'screens/prayer_setup_screen.dart';
 import 'screens/required_app_update_screen.dart';
 import 'services/app_update_service.dart';
+import 'services/backup_service.dart';
 import 'services/firdaws_native_service.dart';
 import 'services/notification_service.dart';
 import 'theme/comfort_theme.dart';
@@ -47,8 +48,22 @@ Future<void> _checkForRequiredAppUpdate() async {
   }
 }
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  BackupRecoveryReport recovery;
+  try {
+    recovery = await BackupService.recoverInterruptedRestore();
+  } catch (error, stackTrace) {
+    debugPrint('Backup restore recovery failed: $error\n$stackTrace');
+    runApp(const _BackupRecoveryFailureApp());
+    return;
+  }
+  if (!recovery.succeeded) {
+    debugPrint('Backup restore recovery failed: ${recovery.failure}');
+    runApp(const _BackupRecoveryFailureApp());
+    return;
+  }
 
   final comfortProvider = ComfortProvider();
   final reminderPreferencesProvider = ReminderPreferencesProvider();
@@ -458,6 +473,89 @@ class _IslamicPrayerAppState extends State<IslamicPrayerApp>
           ),
         );
       },
+    );
+  }
+}
+
+class _BackupRecoveryFailureApp extends StatefulWidget {
+  const _BackupRecoveryFailureApp();
+
+  @override
+  State<_BackupRecoveryFailureApp> createState() =>
+      _BackupRecoveryFailureAppState();
+}
+
+class _BackupRecoveryFailureAppState extends State<_BackupRecoveryFailureApp> {
+  bool _retrying = false;
+
+  Future<void> _retryRecovery() async {
+    setState(() => _retrying = true);
+    try {
+      final report = await BackupService.recoverInterruptedRestore();
+      if (!mounted) return;
+      if (report.succeeded) {
+        await main();
+        return;
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Backup restore recovery retry failed: $error\n$stackTrace');
+    }
+    if (!mounted) return;
+    setState(() => _retrying = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Icon(Icons.sync_problem, size: 48),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'تعذّر استعادة الإعدادات السابقة بأمان.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Semantics(
+                        liveRegion: true,
+                        child: const Text(
+                          'لم تُحمّل إعدادات التطبيق. احتفظ التطبيق بسجل '
+                          'التعافي ولم يتجاهله. لا تحذف بيانات التطبيق؛ '
+                          'تحقق من توفر مساحة تخزين ثم أعد المحاولة.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      if (_retrying)
+                        const Center(child: CircularProgressIndicator())
+                      else
+                        FilledButton(
+                          onPressed: () => unawaited(_retryRecovery()),
+                          child: const Text('إعادة المحاولة'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

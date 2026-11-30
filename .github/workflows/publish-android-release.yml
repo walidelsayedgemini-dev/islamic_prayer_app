@@ -61,7 +61,7 @@ jobs:
               raise SystemExit('Expected pubspec version in MAJOR.MINOR.PATCH+BUILD form.')
           app_version, build_text = match.groups()
           build_number = int(build_text)
-          tag = os.environ['RELEASE_TAG'].strip()
+          tag = os.environ['RELEASE_TAG']
           if tag != f'v{app_version}':
               raise SystemExit(f'Release tag must be v{app_version}; received {tag!r}.')
 

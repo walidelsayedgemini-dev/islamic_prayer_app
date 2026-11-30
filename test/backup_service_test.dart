@@ -28,6 +28,40 @@ class _FailOnceAfterWriteStore extends InMemorySharedPreferencesStore {
   }
 }
 
+class _FailJournalWriteStore extends InMemorySharedPreferencesStore {
+  _FailJournalWriteStore()
+      : super.withData(<String, Object>{
+          'flutter.theme': 'day',
+          'flutter.firdaws_total_dhikr': 3,
+        });
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (key == 'flutter.${BackupService.recoveryJournalKey}') return false;
+    return super.setValue(valueType, key, value);
+  }
+}
+
+class _FailOnceJournalCleanupStore extends InMemorySharedPreferencesStore {
+  _FailOnceJournalCleanupStore()
+      : super.withData(<String, Object>{
+          'flutter.theme': 'day',
+          'flutter.firdaws_total_dhikr': 3,
+        });
+
+  bool _failedCleanup = false;
+
+  @override
+  Future<bool> remove(String key) async {
+    if (!_failedCleanup &&
+        key == 'flutter.${BackupService.recoveryJournalKey}') {
+      _failedCleanup = true;
+      return false;
+    }
+    return super.remove(key);
+  }
+}
+
 String _prayerLogsWithPrivateNotes() => jsonEncode(<String, Object?>{
       '2026-11-30': <String, Object?>{
         'dateKey': '2026-11-30',
@@ -302,6 +336,102 @@ void main() {
     expect(report.succeeded, isFalse);
     expect(report.rolledBack, isTrue);
     expect(report.attemptedCount, 2);
+    expect(prefs.getString('theme'), 'day');
+    expect(prefs.getInt('firdaws_total_dhikr'), 3);
+  });
+
+  test('startup recovery replays a leftover journal after a partial restore',
+      () async {
+    final journal = jsonEncode(<String, Object?>{
+      'app': 'firdaws',
+      'version': 1,
+      'entries': <String, Object?>{
+        'theme': <String, Object?>{'present': true, 'value': 'day'},
+        'firdaws_total_dhikr': <String, Object?>{
+          'present': true,
+          'value': 3,
+        },
+        'firdaws_salawat_count': <String, Object?>{'present': false},
+      },
+    });
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'theme': 'emerald_gold',
+      'firdaws_total_dhikr': 81,
+      'firdaws_salawat_count': 5,
+      BackupService.recoveryJournalKey: journal,
+    });
+    final prefs = await SharedPreferences.getInstance();
+
+    final recovery = await BackupService.recoverInterruptedRestore(
+      preferences: prefs,
+    );
+
+    expect(recovery.succeeded, isTrue);
+    expect(recovery.didRecover, isTrue);
+    expect(prefs.getString('theme'), 'day');
+    expect(prefs.getInt('firdaws_total_dhikr'), 3);
+    expect(prefs.get('firdaws_salawat_count'), isNull);
+    expect(prefs.get(BackupService.recoveryJournalKey), isNull);
+  });
+
+  test('restore aborts without mutating preferences when journal write fails',
+      () async {
+    final store = _FailJournalWriteStore();
+    SharedPreferencesStorePlatform.instance = store;
+    final prefs = await SharedPreferences.getInstance();
+    final bundle = BackupBundle.capture(
+      <String, Object?>{
+        'theme': 'emerald_gold',
+        'firdaws_total_dhikr': 81,
+      },
+      exportedAt: DateTime.utc(2026, 1, 2),
+    );
+    final preview = await BackupService.inspectBackup(bundle.toPlainText());
+
+    final report = await BackupService.restorePreview(
+      preview,
+      preferences: prefs,
+    );
+
+    await prefs.reload();
+    expect(report.succeeded, isFalse);
+    expect(report.attemptedCount, 0);
+    expect(prefs.getString('theme'), 'day');
+    expect(prefs.getInt('firdaws_total_dhikr'), 3);
+    expect(prefs.get(BackupService.recoveryJournalKey), isNull);
+  });
+
+  test('cleanup failure rolls back now and leaves journal for startup retry',
+      () async {
+    final store = _FailOnceJournalCleanupStore();
+    SharedPreferencesStorePlatform.instance = store;
+    final prefs = await SharedPreferences.getInstance();
+    final bundle = BackupBundle.capture(
+      <String, Object?>{
+        'theme': 'emerald_gold',
+        'firdaws_total_dhikr': 81,
+      },
+      exportedAt: DateTime.utc(2026, 1, 2),
+    );
+    final preview = await BackupService.inspectBackup(bundle.toPlainText());
+
+    final report = await BackupService.restorePreview(
+      preview,
+      preferences: prefs,
+    );
+
+    expect(report.succeeded, isFalse);
+    expect(report.failure, contains('تعذر حذف سجل التعافي'));
+    expect(prefs.getString('theme'), 'day');
+    expect(prefs.getInt('firdaws_total_dhikr'), 3);
+    expect(prefs.getString(BackupService.recoveryJournalKey), isNotNull);
+
+    final recovery = await BackupService.recoverInterruptedRestore(
+      preferences: prefs,
+    );
+    expect(recovery.succeeded, isTrue);
+    expect(recovery.didRecover, isTrue);
+    expect(prefs.get(BackupService.recoveryJournalKey), isNull);
     expect(prefs.getString('theme'), 'day');
     expect(prefs.getInt('firdaws_total_dhikr'), 3);
   });
