@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../models/arena_game_models.dart';
+import '../../services/arena_game_haptics.dart';
 import '../../theme/islamic_theme.dart';
 import 'arena_3d_backdrop.dart';
+import 'arena_match_pause_scope.dart';
 import 'engine_runner_target_3d.dart';
 import 'gfx/arena_3d_craft_painter.dart';
 import 'gfx/arena_stage_fx.dart';
@@ -50,15 +51,11 @@ class _StrategyGrid3DEngineWidgetState extends State<StrategyGrid3DEngineWidget>
   int? _lastClaimedIdx;
   int _lastClaimOwner = 0;
   Timer? _secTimer;
-  final List<Timer> _pendingTimers = [];
+  final ArenaMatchScheduler _matchScheduler = ArenaMatchScheduler();
+  bool _matchPaused = false;
 
   void _schedule(Duration delay, VoidCallback fn) {
-    late Timer timer;
-    timer = Timer(delay, () {
-      _pendingTimers.remove(timer);
-      if (mounted) fn();
-    });
-    _pendingTimers.add(timer);
+    _matchScheduler.schedule(delay, fn);
   }
 
   int _secondsLeft = 40;
@@ -104,6 +101,7 @@ class _StrategyGrid3DEngineWidgetState extends State<StrategyGrid3DEngineWidget>
         t.cancel();
         return;
       }
+      if (_matchPaused) return;
       _nextSabotage--;
       if (_nextSabotage <= 0) {
         _nextSabotage = widget.config.difficulty.sabotageIntervalSeconds;
@@ -121,6 +119,11 @@ class _StrategyGrid3DEngineWidgetState extends State<StrategyGrid3DEngineWidget>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final paused = ArenaMatchPauseScope.isPausedOf(context);
+    if (_matchPaused != paused) {
+      _matchPaused = paused;
+      _matchScheduler.setPaused(paused);
+    }
     final reduced = MediaQuery.of(context).disableAnimations;
     if (_reduceMotion == reduced) return;
     _reduceMotion = reduced;
@@ -184,8 +187,10 @@ class _StrategyGrid3DEngineWidgetState extends State<StrategyGrid3DEngineWidget>
   }
 
   void _onCellTap(int idx) {
-    if (_finished || _aiThinking || _cells[idx].owner != 0) return;
-    HapticFeedback.selectionClick();
+    if (_finished || _matchPaused || _aiThinking || _cells[idx].owner != 0) {
+      return;
+    }
+    ArenaGameHaptics.selectionClick();
 
     final player = widget.config.isDualPlayer ? _activeTurn : 1;
     _claimCell(idx, player);
@@ -313,10 +318,7 @@ class _StrategyGrid3DEngineWidgetState extends State<StrategyGrid3DEngineWidget>
   @override
   void dispose() {
     _secTimer?.cancel();
-    for (final t in _pendingTimers) {
-      t.cancel();
-    }
-    _pendingTimers.clear();
+    _matchScheduler.dispose();
     _boardMotion.dispose();
     super.dispose();
   }
@@ -1170,15 +1172,11 @@ class _RhythmPulse3DEngineWidgetState extends State<RhythmPulse3DEngineWidget>
   bool _reduceMotion = false;
   final math.Random _rng = math.Random();
   Timer? _secTimer;
-  final List<Timer> _pendingTimers = [];
+  final ArenaMatchScheduler _matchScheduler = ArenaMatchScheduler();
+  bool _matchPaused = false;
 
   void _schedule(Duration delay, VoidCallback fn) {
-    late Timer timer;
-    timer = Timer(delay, () {
-      _pendingTimers.remove(timer);
-      if (mounted) fn();
-    });
-    _pendingTimers.add(timer);
+    _matchScheduler.schedule(delay, fn);
   }
 
   int _secondsLeft = 40;
@@ -1221,6 +1219,7 @@ class _RhythmPulse3DEngineWidgetState extends State<RhythmPulse3DEngineWidget>
         t.cancel();
         return;
       }
+      if (_matchPaused) return;
       if (!widget.config.isDualPlayer) {
         final pace = widget.config.virtualRival.baseSkill *
             widget.config.difficulty.rivalPace;
@@ -1244,6 +1243,11 @@ class _RhythmPulse3DEngineWidgetState extends State<RhythmPulse3DEngineWidget>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final paused = ArenaMatchPauseScope.isPausedOf(context);
+    if (_matchPaused != paused) {
+      _matchPaused = paused;
+      _matchScheduler.setPaused(paused);
+    }
     _reduceMotion = MediaQuery.of(context).disableAnimations;
   }
 
@@ -1259,7 +1263,7 @@ class _RhythmPulse3DEngineWidgetState extends State<RhythmPulse3DEngineWidget>
   }
 
   void _onFrame() {
-    if (_finished) return;
+    if (_finished || _matchPaused) return;
     var dt = _loop.value - _lastVal;
     if (dt < 0) dt += 1.0;
     dt = (dt * 60.0).clamp(0.008, 0.05);
@@ -1292,7 +1296,7 @@ class _RhythmPulse3DEngineWidgetState extends State<RhythmPulse3DEngineWidget>
   }
 
   void _hitTrack(int track, {int playerSide = 1}) {
-    if (_finished) return;
+    if (_finished || _matchPaused) return;
     final window = widget.config.hero.powerType == HeroPowerType.hintOrMagnet
         ? 0.22
         : 0.16;
@@ -1331,7 +1335,7 @@ class _RhythmPulse3DEngineWidgetState extends State<RhythmPulse3DEngineWidget>
           }
           _feedbackText = 'احذر ${widget.config.game.obstacleEmoji}';
           fx?.emitDamage(hitPos, 15);
-          HapticFeedback.heavyImpact();
+          ArenaGameHaptics.heavyImpact();
         }
       } else {
         final perfect = (candidate.z - 0.92).abs() <= 0.08;
@@ -1359,7 +1363,7 @@ class _RhythmPulse3DEngineWidgetState extends State<RhythmPulse3DEngineWidget>
         if (playerSide == 1 && _streak >= 3 && _streak % 3 == 0) {
           fx?.emitCombo(_streak);
         }
-        HapticFeedback.lightImpact();
+        ArenaGameHaptics.lightImpact();
       }
       setState(() {});
       _paintTick.value++;
@@ -1369,7 +1373,9 @@ class _RhythmPulse3DEngineWidgetState extends State<RhythmPulse3DEngineWidget>
   }
 
   void _handleHighwayTap(Offset point, Size size) {
-    if (_finished || size.width <= 0 || size.height <= 0) return;
+    if (_finished || _matchPaused || size.width <= 0 || size.height <= 0) {
+      return;
+    }
     final y = point.dy / size.height;
     if (y < .70 || y > .92) return;
 
@@ -1403,10 +1409,7 @@ class _RhythmPulse3DEngineWidgetState extends State<RhythmPulse3DEngineWidget>
   @override
   void dispose() {
     _secTimer?.cancel();
-    for (final t in _pendingTimers) {
-      t.cancel();
-    }
-    _pendingTimers.clear();
+    _matchScheduler.dispose();
     _loop.dispose();
     _paintTick.dispose();
     super.dispose();

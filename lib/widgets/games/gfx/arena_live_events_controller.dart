@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../../models/arena_game_models.dart';
 import '../../../models/events_missions_catalog.dart';
 import '../../../providers/hasanat_provider.dart';
+import '../../../services/arena_game_haptics.dart';
 import '../arena_3d_backdrop.dart';
 import 'arena_stage_fx.dart';
 
@@ -47,11 +48,13 @@ class _HasanatFloatingToast {
 class ArenaLiveEventsOverlay extends StatefulWidget {
   final ArenaMatchConfig config;
   final bool reduceMotion;
+  final bool isPaused;
 
   const ArenaLiveEventsOverlay({
     super.key,
     required this.config,
     this.reduceMotion = false,
+    this.isPaused = false,
   });
 
   @override
@@ -81,11 +84,15 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
       _nextCrateAtSec = 2.6;
     }
 
-    _startTicker();
+    if (!_isLocalDuel && !widget.isPaused) _startTicker();
   }
+
+  bool get _isLocalDuel =>
+      widget.config.playMode == ArenaPlayMode.dualPlayerLocal;
 
   void _startTicker() {
     _tickTimer?.cancel();
+    if (widget.isPaused || _isLocalDuel) return;
     final interval = Duration(milliseconds: widget.reduceMotion ? 250 : 50);
     final dt = interval.inMilliseconds / 1000;
     _tickTimer = Timer.periodic(interval, (_) {
@@ -144,7 +151,11 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
   @override
   void didUpdateWidget(covariant ArenaLiveEventsOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.reduceMotion != widget.reduceMotion) _startTicker();
+    if (oldWidget.reduceMotion != widget.reduceMotion ||
+        oldWidget.isPaused != widget.isPaused ||
+        oldWidget.config.playMode != widget.config.playMode) {
+      _startTicker();
+    }
   }
 
   void _triggerMidGameEventWave() {
@@ -172,8 +183,9 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
   }
 
   Future<void> _openCrate(_LivePrizeCrate crate) async {
+    if (_isLocalDuel || widget.isPaused) return;
     _crates.removeWhere((c) => c.id == crate.id);
-    HapticFeedback.mediumImpact();
+    ArenaGameHaptics.mediumImpact();
 
     int awarded = crate.rewardHasanat;
     try {

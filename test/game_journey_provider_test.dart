@@ -44,12 +44,22 @@ void main() {
     expect(journey.weeklyCompletedRounds, 2);
     expect(journey.weeklyDifferentGames, 2);
     expect(journey.weeklyDifferentEngines, 2);
-    expect(journey.canClaimQuest(GameJourneyProvider.weeklyQuests[0]), isTrue);
-    expect(journey.canClaimQuest(GameJourneyProvider.weeklyQuests[1]), isTrue);
-    expect(journey.canClaimQuest(GameJourneyProvider.weeklyQuests[2]), isTrue);
+    expect(journey.weeklyQuests[0].metric, JourneyQuestMetric.completedRounds);
+    expect(journey.weeklyQuests[1].metric, JourneyQuestMetric.differentGames);
+    expect(journey.weeklyQuests[2].metric, JourneyQuestMetric.differentEngines);
     expect(journey.nextStage?.id, GameJourneyProvider.stages[2].id);
 
-    for (final quest in GameJourneyProvider.weeklyQuests) {
+    for (final gameAndEngine in [
+      ('game_02', ArenaEngineType.runner3D),
+      ('game_08', ArenaEngineType.target3D),
+    ]) {
+      await journey.recordMatchCompleted(
+        gameId: gameAndEngine.$1,
+        engineId: gameAndEngine.$2.name,
+      );
+    }
+    for (final quest in journey.weeklyQuests) {
+      expect(journey.canClaimQuest(quest), isTrue);
       expect(await journey.claimWeeklyQuest(quest.id), isTrue);
       expect(await journey.claimWeeklyQuest(quest.id), isFalse);
     }
@@ -73,6 +83,8 @@ void main() {
     journey.dispose();
 
     now = DateTime(2026, 12, 7, 1); // Following Monday, no streak penalty.
+    final previousTargets =
+        journey.weeklyQuests.map((quest) => quest.target).toList();
     final restored = createJourney();
     await restored.init();
 
@@ -81,6 +93,10 @@ void main() {
     expect(restored.completedJourneyStages, 1);
     expect(restored.nextStage?.id, GameJourneyProvider.stages[1].id);
     expect(restored.weekStartDate, DateTime(2026, 12, 7));
+    expect(
+      restored.weeklyQuests.map((quest) => quest.target).toList(),
+      isNot(previousTargets),
+    );
     restored.dispose();
   });
 

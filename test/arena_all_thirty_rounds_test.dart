@@ -30,7 +30,11 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.text('ابدأ الجولة'));
       await tester.tap(find.text('ابدأ الجولة'));
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      if (find.text('تخطّي الشرح وابدأ').evaluate().isNotEmpty) {
+        await tester.tap(find.text('تخطّي الشرح وابدأ'));
+        await tester.pump(const Duration(milliseconds: 200));
+      }
       expect(find.byType(Arena3DGameStage), findsOneWidget);
       await tester.drag(find.byType(Arena3DGameStage), const Offset(48, -24));
       await tester.pump(const Duration(milliseconds: 200));
@@ -58,7 +62,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 240));
       await tester.ensureVisible(find.text('ابدأ الجولة'));
       await tester.tap(find.text('ابدأ الجولة'));
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      if (find.text('تخطّي الشرح وابدأ').evaluate().isNotEmpty) {
+        await tester.tap(find.text('تخطّي الشرح وابدأ'));
+        await tester.pump(const Duration(milliseconds: 200));
+      }
       expect(find.byType(Arena3DGameStage), findsOneWidget);
 
       await tester.pump(const Duration(seconds: 55));

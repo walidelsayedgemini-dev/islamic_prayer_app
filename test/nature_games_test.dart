@@ -241,7 +241,11 @@ void main() {
       await tester.ensureVisible(find.text('ابدأ الجولة'));
       await tester.pump();
       await tester.tap(find.text('ابدأ الجولة'));
-      await tester.pump(const Duration(milliseconds: 240));
+      await tester.pumpAndSettle();
+      if (find.text('تخطّي الشرح وابدأ').evaluate().isNotEmpty) {
+        await tester.tap(find.text('تخطّي الشرح وابدأ'));
+        await tester.pump(const Duration(milliseconds: 240));
+      }
       expect(find.byType(Arena3DGameStage), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

@@ -38,7 +38,7 @@ class GameJourneyScreen extends StatelessWidget {
 
   Future<void> _copyWeeklyInvite(
       BuildContext context, GameJourneyProvider journey) async {
-    final questSummary = GameJourneyProvider.weeklyQuests
+    final questSummary = journey.weeklyQuests
         .map((quest) => '• ${quest.title}: ${quest.description}')
         .join('\n');
     final invite = 'تحدّي ألعاب الفردوس لهذا الأسبوع\n'
@@ -122,7 +122,7 @@ class GameJourneyScreen extends StatelessWidget {
             icon: Icons.calendar_month_rounded,
           ),
           const SizedBox(height: 10),
-          for (final quest in GameJourneyProvider.weeklyQuests) ...[
+          for (final quest in journey.weeklyQuests) ...[
             _WeeklyQuestCard(
               quest: quest,
               progress: journey.questProgress(quest),

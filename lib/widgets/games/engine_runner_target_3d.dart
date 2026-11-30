@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../models/arena_game_models.dart';
+import '../../services/arena_game_haptics.dart';
 import '../../providers/hasanat_provider.dart';
 import '../../theme/islamic_theme.dart';
 import '../firdaws_portrait_avatar.dart';
 import 'arena_3d_backdrop.dart';
+import 'arena_match_pause_scope.dart';
 import 'gfx/arena_3d_craft_painter.dart';
 import 'gfx/arena_visual_assets.dart';
 import 'gfx/arena_stage_fx.dart';
@@ -587,15 +589,11 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
   final ValueNotifier<int> _paintTick = ValueNotifier<int>(0);
   final math.Random _rng = math.Random();
   Timer? _secTimer;
-  final List<Timer> _pendingTimers = [];
+  final ArenaMatchScheduler _matchScheduler = ArenaMatchScheduler();
+  bool _matchPaused = false;
 
   void _schedule(Duration delay, VoidCallback fn) {
-    late Timer timer;
-    timer = Timer(delay, () {
-      _pendingTimers.remove(timer);
-      if (mounted) fn();
-    });
-    _pendingTimers.add(timer);
+    _matchScheduler.schedule(delay, fn);
   }
 
   int _secondsLeft = 40;
@@ -656,6 +654,7 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
         t.cancel();
         return;
       }
+      if (_matchPaused) return;
       if (_shieldCooldown > 0) {
         _shieldCooldown--;
         if (_shieldCooldown == 0 &&
@@ -703,7 +702,7 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
   }
 
   void _onFrame() {
-    if (_finished) return;
+    if (_finished || _matchPaused) return;
     final nowVal = _loop.value;
     var dt = nowVal - _lastTick;
     if (dt < 0) dt += 1.0;
@@ -763,14 +762,14 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
                 _bursts
                     .add(_RunnerBurst3D(e.lane, 0.94, const Color(0xFF38BDF8)));
                 fx?.emitDamage(Offset(nx, 0.78), 0, blockedByShield: true);
-                HapticFeedback.selectionClick();
+                ArenaGameHaptics.selectionClick();
               } else {
                 _p1Streak = 0;
                 _p1Score = math.max(0, _p1Score - 15);
                 _bursts
                     .add(_RunnerBurst3D(e.lane, 0.94, const Color(0xFFEF4444)));
                 fx?.emitDamage(Offset(nx, 0.78), 15);
-                HapticFeedback.heavyImpact();
+                ArenaGameHaptics.heavyImpact();
               }
             }
           } else {
@@ -790,7 +789,7 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
             if (_p1Streak >= 3 && _p1Streak % 3 == 0) {
               fx?.emitCombo(_p1Streak);
             }
-            HapticFeedback.lightImpact();
+            ArenaGameHaptics.lightImpact();
           }
         }
 
@@ -805,7 +804,7 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
               _bursts
                   .add(_RunnerBurst3D(e.lane, 0.94, const Color(0xFFEF4444)));
               fx?.emitDamage(Offset(nx, 0.78), 15);
-              HapticFeedback.heavyImpact();
+              ArenaGameHaptics.heavyImpact();
             }
           } else {
             e.collectedOrHit = true;
@@ -819,7 +818,7 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
               pts2,
               color: const Color(0xFF38BDF8),
             );
-            HapticFeedback.lightImpact();
+            ArenaGameHaptics.lightImpact();
           }
         }
       }
@@ -845,7 +844,8 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
   }
 
   void _moveP1(int delta) {
-    HapticFeedback.selectionClick();
+    if (_matchPaused) return;
+    ArenaGameHaptics.selectionClick();
     _p1Lane = (_p1Lane + delta).clamp(0, 2);
     ArenaStageFxScope.maybeOf(context)?.emitTap(
       Offset((0.5 + (_p1Lane - 1) * 0.22).clamp(0.15, 0.85), 0.86),
@@ -855,8 +855,9 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
   }
 
   void _jumpP1() {
+    if (_matchPaused) return;
     if (_p1Jump <= 0.02) {
-      HapticFeedback.lightImpact();
+      ArenaGameHaptics.lightImpact();
       ArenaStageFxScope.maybeOf(context)?.emitTap(
         Offset((0.5 + (_p1Lane - 1) * 0.22).clamp(0.15, 0.85), 0.78),
         color: widget.config.world.glowColor,
@@ -867,7 +868,8 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
   }
 
   void _moveP2(int delta) {
-    HapticFeedback.selectionClick();
+    if (_matchPaused) return;
+    ArenaGameHaptics.selectionClick();
     _p2Lane = (_p2Lane + delta).clamp(0, 2);
     ArenaStageFxScope.maybeOf(context)?.emitTap(
       Offset((0.5 + (_p2Lane - 1) * 0.22).clamp(0.15, 0.85), 0.86),
@@ -877,8 +879,9 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
   }
 
   void _jumpP2() {
+    if (_matchPaused) return;
     if (_p2Jump <= 0.02) {
-      HapticFeedback.lightImpact();
+      ArenaGameHaptics.lightImpact();
       ArenaStageFxScope.maybeOf(context)?.emitTap(
         Offset((0.5 + (_p2Lane - 1) * 0.22).clamp(0.15, 0.85), 0.78),
         color: const Color(0xFF38BDF8),
@@ -920,6 +923,7 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
   }
 
   KeyEventResult _handleRunnerKey(FocusNode node, KeyEvent event) {
+    if (_matchPaused) return KeyEventResult.handled;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.keyA) {
@@ -939,12 +943,19 @@ class _Runner3DEngineWidgetState extends State<Runner3DEngineWidget>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final paused = ArenaMatchPauseScope.isPausedOf(context);
+    if (_matchPaused != paused) {
+      _matchPaused = paused;
+      _matchScheduler.setPaused(paused);
+    }
+  }
+
+  @override
   void dispose() {
     _secTimer?.cancel();
-    for (final t in _pendingTimers) {
-      t.cancel();
-    }
-    _pendingTimers.clear();
+    _matchScheduler.dispose();
     _loop.dispose();
     _paintTick.dispose();
     super.dispose();
@@ -1714,15 +1725,11 @@ class _Target3DEngineWidgetState extends State<Target3DEngineWidget>
   final ValueNotifier<int> _paintTick = ValueNotifier<int>(0);
   final math.Random _rng = math.Random();
   Timer? _secTimer;
-  final List<Timer> _pendingTimers = [];
+  final ArenaMatchScheduler _matchScheduler = ArenaMatchScheduler();
+  bool _matchPaused = false;
 
   void _schedule(Duration delay, VoidCallback fn) {
-    late Timer timer;
-    timer = Timer(delay, () {
-      _pendingTimers.remove(timer);
-      if (mounted) fn();
-    });
-    _pendingTimers.add(timer);
+    _matchScheduler.schedule(delay, fn);
   }
 
   int _secondsLeft = 40;
@@ -1770,6 +1777,7 @@ class _Target3DEngineWidgetState extends State<Target3DEngineWidget>
         t.cancel();
         return;
       }
+      if (_matchPaused) return;
       if (!widget.config.isDualPlayer) {
         final pace = widget.config.virtualRival.baseSkill *
             widget.config.difficulty.rivalPace;
@@ -1814,7 +1822,7 @@ class _Target3DEngineWidgetState extends State<Target3DEngineWidget>
   }
 
   void _onFrame() {
-    if (_finished) return;
+    if (_finished || _matchPaused) return;
     var dt = _loop.value - _lastVal;
     if (dt < 0) dt += 1.0;
     dt = (dt * 60.0).clamp(0.008, 0.05);
@@ -1863,7 +1871,7 @@ class _Target3DEngineWidgetState extends State<Target3DEngineWidget>
   }
 
   void _handleTap(TapDownDetails details, BoxConstraints box) {
-    if (_finished) return;
+    if (_finished || _matchPaused) return;
     final pos = details.localPosition;
     final w = box.maxWidth;
     final h = box.maxHeight;
@@ -1897,7 +1905,7 @@ class _Target3DEngineWidgetState extends State<Target3DEngineWidget>
           }
           _bursts.add(_PopBurst(Offset(cx, cy), const Color(0xFFEF4444)));
           fx?.emitDamage(normHit, 15, blockedByShield: blocked);
-          HapticFeedback.heavyImpact();
+          ArenaGameHaptics.heavyImpact();
         } else {
           final isLeftP2 = widget.config.isDualPlayer && pos.dx < w * 0.5;
           late final int pts;
@@ -1928,7 +1936,7 @@ class _Target3DEngineWidgetState extends State<Target3DEngineWidget>
           if (!isLeftP2 && _streak >= 3 && _streak % 3 == 0) {
             fx?.emitCombo(_streak);
           }
-          HapticFeedback.lightImpact();
+          ArenaGameHaptics.lightImpact();
         }
         setState(() {});
         _paintTick.value++;
@@ -1953,12 +1961,19 @@ class _Target3DEngineWidgetState extends State<Target3DEngineWidget>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final paused = ArenaMatchPauseScope.isPausedOf(context);
+    if (_matchPaused != paused) {
+      _matchPaused = paused;
+      _matchScheduler.setPaused(paused);
+    }
+  }
+
+  @override
   void dispose() {
     _secTimer?.cancel();
-    for (final t in _pendingTimers) {
-      t.cancel();
-    }
-    _pendingTimers.clear();
+    _matchScheduler.dispose();
     _loop.dispose();
     _paintTick.dispose();
     super.dispose();

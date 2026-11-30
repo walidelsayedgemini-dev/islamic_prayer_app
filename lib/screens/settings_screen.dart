@@ -9,6 +9,7 @@ import '../models/font_catalog.dart';
 import '../models/prayer_alarm_preference.dart';
 import '../models/prayer_model.dart';
 import '../models/saved_prayer_location.dart';
+import '../providers/arena_experience_provider.dart';
 import '../providers/firdaws_user_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/reminder_preferences_provider.dart';
@@ -386,6 +387,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 26),
                 _buildAdvancedSection(context, settings),
               ],
+              _buildSectionDivider(context),
+              _buildArenaExperienceSection(context),
               _buildSectionDivider(context),
               const ComfortSettingsSection(),
             ],
@@ -1689,6 +1692,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'التنزيلات والمحتوى الصوتي',
               subtitle: 'إدارة الملفات المتاحة دون اتصال',
               onTap: () => showAudioDownloadManagerSheet(context),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildArenaExperienceSection(BuildContext context) {
+    final experience = Provider.of<ArenaExperienceProvider?>(context);
+    if (experience == null) return const SizedBox.shrink();
+    return ParadiseSection(
+      title: 'تجربة ألعاب الفردوس',
+      child: CalmCard(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Column(
+          children: [
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('اقتراح الصعوبة تلقائياً'),
+              subtitle: const Text(
+                'للمنافس الافتراضي فقط؛ عدة نتائج متتالية، بلا خصم أو عقوبة عند الخسارة.',
+              ),
+              value: experience.adaptiveDifficultyEnabled,
+              onChanged: experience.setAdaptiveDifficultyEnabled,
+            ),
+            const Divider(height: 1),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('اهتزازات الألعاب'),
+              subtitle: const Text('إعداد مستقل لا يغيّر تنبيهات الصلاة.'),
+              value: experience.gameHapticsEnabled,
+              onChanged: experience.setGameHapticsEnabled,
+            ),
+            const Divider(height: 1),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('المؤثرات البصرية داخل الألعاب'),
+              subtitle: const Text('إيقاف الجسيمات والوميض لتجربة أهدأ.'),
+              value: experience.gameVisualEffectsEnabled,
+              onChanged: experience.setGameVisualEffectsEnabled,
+            ),
+            const SizedBox(height: 6),
+            DropdownButtonFormField<ArenaGraphicsPreference>(
+              value: experience.graphicsPreference,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'جودة الرسوم واستهلاك البطارية',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: ArenaGraphicsPreference.automatic,
+                  child: Text('تلقائي حسب الجهاز'),
+                ),
+                DropdownMenuItem(
+                  value: ArenaGraphicsPreference.vivid,
+                  child: Text('رسوم أوضح'),
+                ),
+                DropdownMenuItem(
+                  value: ArenaGraphicsPreference.batterySaver,
+                  child: Text('توفير البطارية'),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) experience.setGraphicsPreference(value);
+              },
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'تُحفظ تفضيلات وتحديات الألعاب محلياً. لا توجد سلاسل أيام، ولا تُستخدم الصلاة أو العبادات في الأهداف.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    height: 1.4,
+                  ),
             ),
           ],
         ),

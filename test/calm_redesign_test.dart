@@ -9,6 +9,7 @@ import 'package:islamic_prayer_app/models/adhan_skin_catalog.dart';
 import 'package:islamic_prayer_app/providers/audio_player_provider.dart';
 import 'package:islamic_prayer_app/providers/comfort_provider.dart';
 import 'package:islamic_prayer_app/providers/family_challenge_provider.dart';
+import 'package:islamic_prayer_app/providers/arena_experience_provider.dart';
 import 'package:islamic_prayer_app/providers/firdaws_user_provider.dart';
 import 'package:islamic_prayer_app/providers/hasanat_provider.dart';
 import 'package:islamic_prayer_app/providers/hoor_companion_provider.dart';
@@ -46,6 +47,9 @@ Widget wrapQuietApp(
         ),
         ChangeNotifierProvider(create: (_) => HoorCompanionProvider()),
         ChangeNotifierProvider(create: (_) => FamilyChallengeProvider()),
+        ChangeNotifierProvider(
+          create: (_) => ArenaExperienceProvider()..init(),
+        ),
         ChangeNotifierProvider(create: (_) => HasanatProvider()),
       ],
       child: MaterialApp(

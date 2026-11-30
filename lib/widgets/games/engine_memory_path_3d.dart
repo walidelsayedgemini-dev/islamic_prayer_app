@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../models/arena_game_models.dart';
+import '../../services/arena_game_haptics.dart';
 import '../../providers/hasanat_provider.dart';
 import '../../theme/islamic_theme.dart';
 import '../firdaws_portrait_avatar.dart';
 import 'arena_3d_backdrop.dart';
+import 'arena_match_pause_scope.dart';
 import 'engine_runner_target_3d.dart';
 import 'gfx/arena_stage_fx.dart';
 import 'gfx/arena_visual_assets.dart';
@@ -599,15 +600,11 @@ class Memory3DEngineWidget extends StatefulWidget {
 class _Memory3DEngineWidgetState extends State<Memory3DEngineWidget> {
   final math.Random _rng = math.Random();
   Timer? _secTimer;
-  final List<Timer> _pendingTimers = [];
+  final ArenaMatchScheduler _matchScheduler = ArenaMatchScheduler();
+  bool _matchPaused = false;
 
   void _schedule(Duration delay, VoidCallback fn) {
-    late Timer timer;
-    timer = Timer(delay, () {
-      _pendingTimers.remove(timer);
-      if (mounted) fn();
-    });
-    _pendingTimers.add(timer);
+    _matchScheduler.schedule(delay, fn);
   }
 
   int _secondsLeft = 40;
@@ -645,6 +642,7 @@ class _Memory3DEngineWidgetState extends State<Memory3DEngineWidget> {
         t.cancel();
         return;
       }
+      if (_matchPaused) return;
       if (!widget.config.isDualPlayer) {
         final pace = widget.config.virtualRival.baseSkill *
             widget.config.difficulty.rivalPace;
@@ -736,7 +734,7 @@ class _Memory3DEngineWidgetState extends State<Memory3DEngineWidget> {
   }
 
   void _onCardTap(int idx) {
-    if (_finished || _busy) return;
+    if (_finished || _busy || _matchPaused) return;
     final card = _cards[idx];
     if (card.revealed || card.matched) return;
 
@@ -745,7 +743,7 @@ class _Memory3DEngineWidgetState extends State<Memory3DEngineWidget> {
     final tilePos = Offset(0.80 - col * 0.20, 0.34 + row * 0.14);
     final fx = ArenaStageFxScope.maybeOf(context);
 
-    HapticFeedback.selectionClick();
+    ArenaGameHaptics.selectionClick();
     fx?.emitTap(tilePos, color: widget.config.world.glowColor);
     setState(() {
       card.revealed = true;
@@ -761,7 +759,7 @@ class _Memory3DEngineWidgetState extends State<Memory3DEngineWidget> {
       final a = _cards[_firstIndex!];
       final b = _cards[_secondIndex!];
       if (a.symbol == b.symbol) {
-        HapticFeedback.mediumImpact();
+        ArenaGameHaptics.mediumImpact();
         late final int earned;
         setState(() {
           a.matched = true;
@@ -838,12 +836,19 @@ class _Memory3DEngineWidgetState extends State<Memory3DEngineWidget> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final paused = ArenaMatchPauseScope.isPausedOf(context);
+    if (_matchPaused != paused) {
+      _matchPaused = paused;
+      _matchScheduler.setPaused(paused);
+    }
+  }
+
+  @override
   void dispose() {
     _secTimer?.cancel();
-    for (final t in _pendingTimers) {
-      t.cancel();
-    }
-    _pendingTimers.clear();
+    _matchScheduler.dispose();
     super.dispose();
   }
 
@@ -1271,15 +1276,11 @@ class _Path3DEngineWidgetState extends State<Path3DEngineWidget> {
   final math.Random _rng = math.Random();
   final GlobalKey _mazePointerKey = GlobalKey();
   Timer? _secTimer;
-  final List<Timer> _pendingTimers = [];
+  final ArenaMatchScheduler _matchScheduler = ArenaMatchScheduler();
+  bool _matchPaused = false;
 
   void _schedule(Duration delay, VoidCallback fn) {
-    late Timer timer;
-    timer = Timer(delay, () {
-      _pendingTimers.remove(timer);
-      if (mounted) fn();
-    });
-    _pendingTimers.add(timer);
+    _matchScheduler.schedule(delay, fn);
   }
 
   int _secondsLeft = 40;
@@ -1325,6 +1326,7 @@ class _Path3DEngineWidgetState extends State<Path3DEngineWidget> {
         t.cancel();
         return;
       }
+      if (_matchPaused) return;
       if (!widget.config.isDualPlayer) {
         final pace = widget.config.virtualRival.baseSkill *
             widget.config.difficulty.rivalPace;
@@ -1403,7 +1405,7 @@ class _Path3DEngineWidgetState extends State<Path3DEngineWidget> {
   }
 
   void _tryStep(int dr, int dc) {
-    if (_finished) return;
+    if (_finished || _matchPaused) return;
     final isP2 = widget.config.isDualPlayer && _activeTurn == 2;
     final nr = (isP2 ? _p2Row : _p1Row) + dr;
     final nc = (isP2 ? _p2Col : _p1Col) + dc;
@@ -1415,7 +1417,7 @@ class _Path3DEngineWidgetState extends State<Path3DEngineWidget> {
     );
     final fx = ArenaStageFxScope.maybeOf(context);
 
-    HapticFeedback.selectionClick();
+    ArenaGameHaptics.selectionClick();
     final tile = _grid[nr][nc];
     setState(() {
       if (isP2) {
@@ -1441,7 +1443,7 @@ class _Path3DEngineWidgetState extends State<Path3DEngineWidget> {
           pts,
           color: isP2 ? const Color(0xFF38BDF8) : widget.config.world.glowColor,
         );
-        HapticFeedback.lightImpact();
+        ArenaGameHaptics.lightImpact();
       } else if (tile == _TileKind.trap) {
         _grid[nr][nc] = _TileKind.empty;
         if (!isP2 && _shieldReady) {
@@ -1454,7 +1456,7 @@ class _Path3DEngineWidgetState extends State<Path3DEngineWidget> {
             _p1Score = math.max(0, _p1Score - 20);
           }
           fx?.emitDamage(cellPos, 20);
-          HapticFeedback.heavyImpact();
+          ArenaGameHaptics.heavyImpact();
         }
       } else if (tile == _TileKind.goal) {
         final goalPts =
@@ -1472,7 +1474,7 @@ class _Path3DEngineWidgetState extends State<Path3DEngineWidget> {
         );
         fx?.emitCombo(_stageNum + 1);
         _stageNum++;
-        HapticFeedback.heavyImpact();
+        ArenaGameHaptics.heavyImpact();
         _generateMaze();
       } else {
         fx?.emitTap(
@@ -1548,12 +1550,19 @@ class _Path3DEngineWidgetState extends State<Path3DEngineWidget> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final paused = ArenaMatchPauseScope.isPausedOf(context);
+    if (_matchPaused != paused) {
+      _matchPaused = paused;
+      _matchScheduler.setPaused(paused);
+    }
+  }
+
+  @override
   void dispose() {
     _secTimer?.cancel();
-    for (final t in _pendingTimers) {
-      t.cancel();
-    }
-    _pendingTimers.clear();
+    _matchScheduler.dispose();
     super.dispose();
   }
 

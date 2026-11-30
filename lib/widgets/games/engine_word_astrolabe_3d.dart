@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../models/arena_game_models.dart';
+import '../../services/arena_game_haptics.dart';
 import '../../theme/islamic_theme.dart';
 import '../firdaws_3d_ui.dart';
 import '../paradise_ui.dart';
 import 'arena_3d_backdrop.dart';
+import 'arena_match_pause_scope.dart';
 import 'engine_runner_target_3d.dart';
 import 'gfx/arena_3d_craft_painter.dart';
 import 'gfx/arena_stage_fx.dart';
@@ -37,17 +38,13 @@ class _WordForge3DEngineWidgetState extends State<WordForge3DEngineWidget>
     with TickerProviderStateMixin {
   final math.Random _rng = math.Random();
   Timer? _secTimer;
-  final List<Timer> _pendingTimers = [];
+  final ArenaMatchScheduler _matchScheduler = ArenaMatchScheduler();
+  bool _matchPaused = false;
   late final AnimationController _ambientMotion;
   bool _reducedMotion = false;
 
   void _schedule(Duration delay, VoidCallback fn) {
-    late Timer timer;
-    timer = Timer(delay, () {
-      _pendingTimers.remove(timer);
-      if (mounted) fn();
-    });
-    _pendingTimers.add(timer);
+    _matchScheduler.schedule(delay, fn);
   }
 
   int _secondsLeft = 40;
@@ -95,6 +92,7 @@ class _WordForge3DEngineWidgetState extends State<WordForge3DEngineWidget>
         t.cancel();
         return;
       }
+      if (_matchPaused) return;
       if (!widget.config.isDualPlayer) {
         final pace = widget.config.virtualRival.baseSkill *
             widget.config.difficulty.rivalPace;
@@ -165,7 +163,10 @@ class _WordForge3DEngineWidgetState extends State<WordForge3DEngineWidget>
   }
 
   void _onCubeTap(int idx) {
-    if (_finished || _pickedIndices.contains(idx) || _frozenCubeIdx == idx) {
+    if (_finished ||
+        _matchPaused ||
+        _pickedIndices.contains(idx) ||
+        _frozenCubeIdx == idx) {
       return;
     }
     final fx = ArenaStageFxScope.maybeOf(context);
@@ -174,13 +175,13 @@ class _WordForge3DEngineWidgetState extends State<WordForge3DEngineWidget>
     final normPos = Offset(normX, 0.64);
     final expectedChar = _targetChars[_pickedIndices.length];
     if (_cubeChars[idx] == expectedChar) {
-      HapticFeedback.selectionClick();
+      ArenaGameHaptics.selectionClick();
       fx?.emitTap(normPos, color: widget.config.world.glowColor);
       setState(() {
         _pickedIndices.add(idx);
       });
       if (_pickedIndices.length == _targetChars.length) {
-        HapticFeedback.heavyImpact();
+        ArenaGameHaptics.heavyImpact();
         late final int pts;
         setState(() {
           if (widget.config.isDualPlayer && _activeTurn == 2) {
@@ -206,7 +207,7 @@ class _WordForge3DEngineWidgetState extends State<WordForge3DEngineWidget>
         }
       }
     } else {
-      HapticFeedback.heavyImpact();
+      ArenaGameHaptics.heavyImpact();
       fx?.emitDamage(normPos, 10);
       setState(() {
         _streak = 0;
@@ -226,13 +227,20 @@ class _WordForge3DEngineWidgetState extends State<WordForge3DEngineWidget>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final paused = ArenaMatchPauseScope.isPausedOf(context);
+    if (_matchPaused != paused) {
+      _matchPaused = paused;
+      _matchScheduler.setPaused(paused);
+    }
+  }
+
+  @override
   void dispose() {
     _secTimer?.cancel();
     _ambientMotion.dispose();
-    for (final t in _pendingTimers) {
-      t.cancel();
-    }
-    _pendingTimers.clear();
+    _matchScheduler.dispose();
     super.dispose();
   }
 
@@ -976,17 +984,13 @@ class _Astrolabe3DEngineWidgetState extends State<Astrolabe3DEngineWidget>
     with TickerProviderStateMixin {
   final math.Random _rng = math.Random();
   Timer? _secTimer;
-  final List<Timer> _pendingTimers = [];
+  final ArenaMatchScheduler _matchScheduler = ArenaMatchScheduler();
+  bool _matchPaused = false;
   late final AnimationController _ambientMotion;
   bool _reducedMotion = false;
 
   void _schedule(Duration delay, VoidCallback fn) {
-    late Timer timer;
-    timer = Timer(delay, () {
-      _pendingTimers.remove(timer);
-      if (mounted) fn();
-    });
-    _pendingTimers.add(timer);
+    _matchScheduler.schedule(delay, fn);
   }
 
   int _secondsLeft = 40;
@@ -1030,6 +1034,7 @@ class _Astrolabe3DEngineWidgetState extends State<Astrolabe3DEngineWidget>
         t.cancel();
         return;
       }
+      if (_matchPaused) return;
       if (!widget.config.isDualPlayer) {
         final pace = widget.config.virtualRival.baseSkill *
             widget.config.difficulty.rivalPace;
@@ -1087,7 +1092,8 @@ class _Astrolabe3DEngineWidgetState extends State<Astrolabe3DEngineWidget>
   }
 
   void _rotateRing(int idx, int delta) {
-    HapticFeedback.selectionClick();
+    if (_matchPaused) return;
+    ArenaGameHaptics.selectionClick();
     ArenaStageFxScope.maybeOf(context)?.emitTap(
       Offset(0.5, 0.38 + idx * 0.08),
       color: widget.config.world.glowColor,
@@ -1115,6 +1121,7 @@ class _Astrolabe3DEngineWidgetState extends State<Astrolabe3DEngineWidget>
   }
 
   void _beginDialDrag(Offset position, Size size) {
+    if (_matchPaused) return;
     final center = Offset(size.width / 2, size.height / 2);
     _dragRingIndex = _ringAtPosition(position, size);
     _lastDragRadians =
@@ -1123,6 +1130,7 @@ class _Astrolabe3DEngineWidgetState extends State<Astrolabe3DEngineWidget>
   }
 
   void _updateDialDrag(Offset position, Size size) {
+    if (_matchPaused) return;
     final ring = _dragRingIndex;
     final previous = _lastDragRadians;
     if (ring == null || previous == null) return;
@@ -1151,6 +1159,7 @@ class _Astrolabe3DEngineWidgetState extends State<Astrolabe3DEngineWidget>
   }
 
   void _nudgeRingTowardZero(Offset position, Size size) {
+    if (_matchPaused) return;
     final ring = _ringAtPosition(position, size);
     final degrees = _angles[ring];
     if (degrees == 0) return;
@@ -1163,10 +1172,10 @@ class _Astrolabe3DEngineWidgetState extends State<Astrolabe3DEngineWidget>
   bool get _allAligned => _angles.every((a) => a.abs() <= _toleranceDeg);
 
   void _confirmLock() {
-    if (_finished) return;
+    if (_finished || _matchPaused) return;
     final fx = ArenaStageFxScope.maybeOf(context);
     if (_allAligned) {
-      HapticFeedback.heavyImpact();
+      ArenaGameHaptics.heavyImpact();
       late final int pts;
       setState(() {
         if (widget.config.isDualPlayer && _activeTurn == 2) {
@@ -1191,7 +1200,7 @@ class _Astrolabe3DEngineWidgetState extends State<Astrolabe3DEngineWidget>
         fx?.emitCombo(_streak);
       }
     } else {
-      HapticFeedback.lightImpact();
+      ArenaGameHaptics.lightImpact();
       fx?.emitDamage(const Offset(0.5, 0.44), 0);
       setState(() => _streak = 0);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1210,13 +1219,20 @@ class _Astrolabe3DEngineWidgetState extends State<Astrolabe3DEngineWidget>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final paused = ArenaMatchPauseScope.isPausedOf(context);
+    if (_matchPaused != paused) {
+      _matchPaused = paused;
+      _matchScheduler.setPaused(paused);
+    }
+  }
+
+  @override
   void dispose() {
     _secTimer?.cancel();
     _ambientMotion.dispose();
-    for (final t in _pendingTimers) {
-      t.cancel();
-    }
-    _pendingTimers.clear();
+    _matchScheduler.dispose();
     super.dispose();
   }
 

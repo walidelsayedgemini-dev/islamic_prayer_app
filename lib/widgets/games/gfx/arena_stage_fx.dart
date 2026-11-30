@@ -68,10 +68,27 @@ class ArenaStageFxController extends ChangeNotifier {
   double _shakeIntensity = 0.0;
   double _damageFlash = 0.0;
   bool _reducedMotion = false;
+  bool _visualEffectsEnabled = true;
+  bool _batterySaverMode = false;
+  bool _paused = false;
 
   double get clockSec => _clockSec;
   double get damageFlash => _damageFlash;
   bool get reducedMotion => _reducedMotion;
+  bool get visualEffectsEnabled => _visualEffectsEnabled;
+  bool get batterySaverMode => _batterySaverMode;
+
+  void setPaused(bool value) {
+    if (_paused == value) return;
+    _paused = value;
+    if (value) {
+      _ticker?.cancel();
+      _ticker = null;
+    } else {
+      _restartTicker();
+    }
+    notifyListeners();
+  }
 
   void setReducedMotion(bool value) {
     if (_reducedMotion == value) return;
@@ -82,10 +99,33 @@ class ArenaStageFxController extends ChangeNotifier {
       _shakeIntensity = 0;
       _damageFlash = 0;
     }
-    if (_ticker != null) {
-      _ticker!.cancel();
-      _ticker = null;
+    _restartTicker();
+    notifyListeners();
+  }
+
+  void setVisualEffectsEnabled(bool value) {
+    if (_visualEffectsEnabled == value) return;
+    _visualEffectsEnabled = value;
+    if (!value) {
+      _rings.clear();
+      _particles.clear();
+      _shakeIntensity = 0;
+      _damageFlash = 0;
     }
+    _restartTicker();
+    notifyListeners();
+  }
+
+  void setBatterySaverMode(bool value) {
+    if (_batterySaverMode == value) return;
+    _batterySaverMode = value;
+    _restartTicker();
+    notifyListeners();
+  }
+
+  void _restartTicker() {
+    _ticker?.cancel();
+    _ticker = null;
     if (_popups.isNotEmpty ||
         _rings.isNotEmpty ||
         _particles.isNotEmpty ||
@@ -93,7 +133,6 @@ class ArenaStageFxController extends ChangeNotifier {
         _damageFlash > 0) {
       _ensureTicker();
     }
-    notifyListeners();
   }
 
   Offset get shakeOffset {
@@ -104,10 +143,12 @@ class ArenaStageFxController extends ChangeNotifier {
   }
 
   void _ensureTicker() {
-    if (_ticker != null) return;
+    if (_paused || _ticker != null) return;
     final step = _reducedMotion
         ? const Duration(milliseconds: 100)
-        : const Duration(milliseconds: 16);
+        : _batterySaverMode
+            ? const Duration(milliseconds: 32)
+            : const Duration(milliseconds: 16);
     _ticker = Timer.periodic(step, (_) {
       _clockSec += step.inMilliseconds / 1000;
       if (_shakeIntensity > 0) {
@@ -151,7 +192,7 @@ class ArenaStageFxController extends ChangeNotifier {
         createdSec: _clockSec,
       ),
     );
-    if (!_reducedMotion) {
+    if (!_reducedMotion && _visualEffectsEnabled) {
       _rings.add(
         _FxRing(
           normPos: normPos,
@@ -181,7 +222,7 @@ class ArenaStageFxController extends ChangeNotifier {
         durationSec: 1.10,
       ),
     );
-    if (!_reducedMotion) {
+    if (!_reducedMotion && _visualEffectsEnabled) {
       _rings.add(
         _FxRing(
           normPos: pos,
@@ -209,7 +250,7 @@ class ArenaStageFxController extends ChangeNotifier {
         durationSec: 1.15,
       ),
     );
-    if (!_reducedMotion) {
+    if (!_reducedMotion && _visualEffectsEnabled) {
       _rings.add(
         _FxRing(
           normPos: normPos,
@@ -241,7 +282,7 @@ class ArenaStageFxController extends ChangeNotifier {
           createdSec: _clockSec,
         ),
       );
-      if (!_reducedMotion) {
+      if (!_reducedMotion && _visualEffectsEnabled) {
         _rings.add(
           _FxRing(
             normPos: normPos,
@@ -264,7 +305,7 @@ class ArenaStageFxController extends ChangeNotifier {
           createdSec: _clockSec,
         ),
       );
-      if (!_reducedMotion) {
+      if (!_reducedMotion && _visualEffectsEnabled) {
         _rings.add(
           _FxRing(
             normPos: normPos,
@@ -285,7 +326,7 @@ class ArenaStageFxController extends ChangeNotifier {
 
   void emitTap(Offset normPos, {Color? color}) {
     final c = color ?? const Color(0xFF38BDF8);
-    if (_reducedMotion) {
+    if (_reducedMotion || !_visualEffectsEnabled) {
       ArenaSfxService.instance.playTap();
       return;
     }
@@ -304,6 +345,7 @@ class ArenaStageFxController extends ChangeNotifier {
   }
 
   void _spawnBurst(Offset normPos, Color color, {int count = 12}) {
+    if (_batterySaverMode) count = math.max(3, count ~/ 2);
     for (int i = 0; i < count; i++) {
       final angle = (i * math.pi * 2 / count) + _rng.nextDouble() * 0.35;
       _particles.add(

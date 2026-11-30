@@ -54,7 +54,7 @@ void main() {
       expect(find.text('رحلة ألعاب الفردوس'), findsOneWidget);
       expect(find.text('محطات الرحلة'), findsOneWidget);
       expect(find.text('تحديات الأسبوع'), findsOneWidget);
-      expect(find.text('بوابتان مختلفتان'), findsOneWidget);
+      expect(find.text(journey.weeklyQuests[1].title), findsOneWidget);
       expect(find.textContaining('تُحفظ محلياً'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

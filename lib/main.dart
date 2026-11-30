@@ -9,6 +9,7 @@ import 'providers/settings_provider.dart';
 import 'providers/audio_player_provider.dart';
 import 'providers/firdaws_user_provider.dart';
 import 'providers/game_journey_provider.dart';
+import 'providers/arena_experience_provider.dart';
 import 'providers/hoor_companion_provider.dart';
 import 'providers/jannati_provider.dart';
 import 'providers/family_challenge_provider.dart';
@@ -41,6 +42,7 @@ void main() async {
   final hoorCompanionProvider = HoorCompanionProvider();
   final familyChallengeProvider = FamilyChallengeProvider();
   final gameJourneyProvider = GameJourneyProvider();
+  final arenaExperienceProvider = ArenaExperienceProvider();
   final hasanatProvider = HasanatProvider();
 
   // تشغيل التطبيق فوراً دون انتظار عمليات الحساسات أو التنبيهات
@@ -62,6 +64,8 @@ void main() async {
             value: familyChallengeProvider),
         ChangeNotifierProvider<GameJourneyProvider>.value(
             value: gameJourneyProvider),
+        ChangeNotifierProvider<ArenaExperienceProvider>.value(
+            value: arenaExperienceProvider),
         ChangeNotifierProvider<HasanatProvider>.value(value: hasanatProvider),
       ],
       child: const IslamicPrayerApp(),
@@ -85,6 +89,11 @@ void main() async {
           await gameJourneyProvider.init();
         } catch (e) {
           debugPrint('Optional game journey init: $e');
+        }
+        try {
+          await arenaExperienceProvider.init();
+        } catch (e) {
+          debugPrint('Optional arena experience init: $e');
         }
         await hasanatProvider.init();
         settingsProvider.syncAllNotifications();

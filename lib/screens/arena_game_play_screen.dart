@@ -6,7 +6,7 @@ import '../models/arena_game_models.dart';
 import '../models/events_missions_catalog.dart';
 import '../models/hasanat_store_catalog.dart';
 import '../providers/family_challenge_provider.dart';
-import '../providers/firdaws_user_provider.dart';
+import '../providers/arena_experience_provider.dart';
 import '../providers/game_journey_provider.dart';
 import '../providers/hasanat_provider.dart';
 import '../providers/jannati_provider.dart';
@@ -40,9 +40,13 @@ class ArenaGamePlayScreen extends StatefulWidget {
   State<ArenaGamePlayScreen> createState() => _ArenaGamePlayScreenState();
 }
 
-class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
+class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen>
+    with WidgetsBindingObserver {
   _ArenaStagePhase _phase = _ArenaStagePhase.lobby;
   int _matchSeed = 0;
+  final ValueNotifier<bool> _matchPaused = ValueNotifier<bool>(false);
+  bool _difficultyManuallySelected = false;
+  String _pauseMessage = 'يمكنك استكمال الجولة من حيث توقفت.';
 
   late GameWorldSpec _selectedWorld;
   late GameHeroSpec _selectedHero;
@@ -52,7 +56,7 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
   String? _selectedFamilyId;
 
   final TextEditingController _p1NameCtrl =
-      TextEditingController(text: 'البطل الأول');
+      TextEditingController(text: 'اللاعب الأول');
   final TextEditingController _p2NameCtrl =
       TextEditingController(text: 'اللاعب الثاني');
 
@@ -66,6 +70,7 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _selectedWorld = widget.game.worlds.first;
     _selectedHero = widget.game.heroes.first;
     _playMode = widget.initialPlayMode;
@@ -73,10 +78,6 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final user = context.read<FirdawsUserProvider>();
-      if (user.displayName.trim().isNotEmpty) {
-        _p1NameCtrl.text = user.displayName.trim();
-      }
       final fam = context.read<FamilyChallengeProvider>();
       if (_selectedFamilyId == null && fam.members.isNotEmpty) {
         setState(() {
@@ -88,14 +89,158 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _matchPaused.dispose();
     _p1NameCtrl.dispose();
     _p2NameCtrl.dispose();
     super.dispose();
   }
 
-  void _launchMatch() {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_phase != _ArenaStagePhase.playing) return;
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _pauseMatch('توقفت الجولة مؤقتًا لأن التطبيق انتقل إلى الخلفية.');
+    }
+  }
+
+  void _pauseMatch([String? reason]) {
+    if (_phase != _ArenaStagePhase.playing || _matchPaused.value) return;
+    setState(() {
+      _pauseMessage = reason ?? 'يمكنك استكمال الجولة من حيث توقفت.';
+      _matchPaused.value = true;
+    });
+  }
+
+  void _resumeMatch() {
+    if (!_matchPaused.value) return;
+    setState(() => _matchPaused.value = false);
+  }
+
+  Future<bool> _showGameTutorial() async {
+    final experience = context.read<ArenaExperienceProvider?>();
+    final canStart = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final media = MediaQuery.of(sheetContext);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            4,
+            20,
+            18 + media.viewInsets.bottom,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: media.size.height * .76),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      Row(
+                        children: [
+                          CircleAvatar(
+                            backgroundColor:
+                                widget.game.accentColor.withOpacity(.14),
+                            child: Text(widget.game.emoji),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'قبل أن تبدأ • ${widget.game.title}',
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        widget.game.howToPlay,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          height: 1.55,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'توقّف واستكمل الجولة في أي وقت. الخسارة لا تُسجّل عقوبة، '
+                        'ولا يتصل اللعب بسجل الصلاة أو العبادات.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FilledButton.icon(
+                  onPressed: () => Navigator.of(sheetContext).pop(true),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: const Text('ابدأ الجولة'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(50),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(sheetContext).pop(true),
+                  child: const Text('تخطّي الشرح وابدأ'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(sheetContext).pop(false),
+                  child: const Text('ليس الآن'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (!mounted || canStart != true) return false;
+    await experience?.markTutorialSeen(widget.game.engineType);
+    return true;
+  }
+
+  Future<void> _replayGameTutorial() async {
+    if (await _showGameTutorial()) await _launchMatch();
+  }
+
+  Future<void> _launchMatch() async {
+    ArenaExperienceProvider? experience;
+    try {
+      experience = context.read<ArenaExperienceProvider?>();
+      await experience?.init();
+    } catch (_) {}
+    if (experience != null &&
+        !experience.hasSeenTutorial(widget.game.engineType) &&
+        !await _showGameTutorial()) {
+      return;
+    }
+    var difficulty = _difficulty;
+    if (_playMode == ArenaPlayMode.vsVirtualRival &&
+        experience?.adaptiveDifficultyEnabled == true &&
+        !_difficultyManuallySelected) {
+      difficulty = experience!.suggestedDifficulty(
+        widget.game.engineType,
+        fallback: _difficulty,
+      );
+    }
+    if (!mounted) return;
     setState(() {
       _matchSeed++;
+      _difficulty = difficulty;
+      _matchPaused.value = false;
       _phase = _ArenaStagePhase.playing;
     });
   }
@@ -103,7 +248,11 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
   Future<void> _handleMatchFinished(int p1Score, int p2OrRivalScore) async {
     if (!mounted) return;
     final completedMatchSeed = _matchSeed;
-    final userProv = context.read<FirdawsUserProvider>();
+    final isLocalDuel = _playMode == ArenaPlayMode.dualPlayerLocal;
+    ArenaExperienceProvider? experience;
+    try {
+      experience = context.read<ArenaExperienceProvider?>();
+    } catch (_) {}
     final famProv = context.read<FamilyChallengeProvider>();
     final jannatiProv = context.read<JannatiProvider>();
     GameJourneyProvider? gameJourney;
@@ -123,12 +272,11 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
     } catch (_) {
       // Journey progress is optional and must not interrupt match results.
     }
+    if (!mounted) return;
 
     final p1 = _p1NameCtrl.text.trim().isEmpty
-        ? userProv.displayName
+        ? 'اللاعب الأول'
         : _p1NameCtrl.text.trim();
-    final p2 =
-        _p2NameCtrl.text.trim().isEmpty ? 'اللاعب ٢' : _p2NameCtrl.text.trim();
 
     final won = p1Score >= p2OrRivalScore;
     if (won) {
@@ -145,19 +293,36 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
       _resultPhrase = '';
       _resultSecondPhrase = '';
       _userWon = won;
+      _matchPaused.value = false;
       _phase = _ArenaStagePhase.results;
     });
 
-    final jannatiBonus = won ? (25 + (p1Score ~/ 12).clamp(5, 85)) : 12;
-    try {
-      await jannatiProv.recordArenaKnowledgeReward(
-        '${widget.game.title} (${_selectedWorld.name})',
-        jannatiBonus,
-      );
-    } catch (_) {}
+    if (!isLocalDuel && _playMode == ArenaPlayMode.vsVirtualRival) {
+      try {
+        await experience?.recordVirtualRivalOutcome(
+          engine: widget.game.engineType,
+          difficulty: _difficulty,
+          won: won,
+        );
+      } catch (_) {}
+    }
 
-    int earnedHasanat = won ? (55 + (p1Score ~/ 10).clamp(10, 95)) : 20;
-    if (hasanat != null) {
+    if (!isLocalDuel) {
+      final jannatiBonus = won ? (25 + (p1Score ~/ 12).clamp(5, 85)) : 12;
+      try {
+        await jannatiProv.recordArenaKnowledgeReward(
+          '${widget.game.title} (${_selectedWorld.name})',
+          jannatiBonus,
+        );
+      } catch (_) {}
+    }
+
+    int earnedHasanat = isLocalDuel
+        ? 0
+        : won
+            ? (55 + (p1Score ~/ 10).clamp(10, 95))
+            : 20;
+    if (!isLocalDuel && hasanat != null) {
       try {
         earnedHasanat = await hasanat.earnHasanat(
           earnedHasanat,
@@ -180,16 +345,9 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
     String mainPhrase = '';
     String extraPhrase = '';
 
-    if (_playMode == ArenaPlayMode.dualPlayerLocal) {
-      final dualOut = famProv.recordDualPlayerMatch(
-        player1Name: p1,
-        player1Score: p1Score,
-        player2Name: p2,
-        player2Score: p2OrRivalScore,
-        modeTitle: widget.game.title,
-      );
-      mainPhrase = dualOut.winnerPhrase;
-      extraPhrase = dualOut.loserPhrase;
+    if (isLocalDuel) {
+      mainPhrase =
+          'جولة ودية على هذا الجهاز — لا يُحفظ فيها اسم أو سجل للعائلة.';
     } else {
       final targetRivalId = _playMode == ArenaPlayMode.familyChallenge
           ? _selectedFamilyId
@@ -271,10 +429,14 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
     try {
       hasanat = Provider.of<HasanatProvider>(context);
     } catch (_) {}
+    ArenaExperienceProvider? experience;
+    try {
+      experience = Provider.of<ArenaExperienceProvider?>(context);
+    } catch (_) {}
     final palette = settings.currentPalette;
 
     if (_phase == _ArenaStagePhase.playing) {
-      return _buildPlayingScaffold(palette, famProv, hasanat);
+      return _buildPlayingScaffold(palette, famProv, hasanat, experience);
     }
     if (_phase == _ArenaStagePhase.results) {
       return _buildResultsScaffold(famProv, hasanat);
@@ -343,7 +505,7 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
                             },
                           ),
                           const SizedBox(height: 24),
-                          _buildAdvancedSettings(famProv, hasanat),
+                          _buildAdvancedSettings(famProv, hasanat, experience),
                         ],
                       );
                     },
@@ -1058,6 +1220,7 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
   Widget _buildAdvancedSettings(
     FamilyChallengeProvider famProv,
     HasanatProvider? hasanat,
+    ArenaExperienceProvider? experience,
   ) {
     final theme = Theme.of(context);
     return Container(
@@ -1083,7 +1246,15 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
             style: theme.textTheme.bodySmall,
           ),
           children: [
-            _buildDifficultySelector(),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: _replayGameTutorial,
+                icon: const Icon(Icons.help_outline_rounded),
+                label: const Text('إعادة مشاهدة الشرح'),
+              ),
+            ),
+            _buildDifficultySelector(experience),
             const SizedBox(height: 12),
             _buildPlayModeAndRivalsCard(famProv),
             if (hasanat != null) ...[
@@ -1173,15 +1344,38 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
     );
   }
 
-  Widget _buildDifficultySelector() {
+  Widget _buildDifficultySelector(ArenaExperienceProvider? experience) {
     final theme = Theme.of(context);
+    final recommended = experience?.suggestedDifficulty(
+      widget.game.engineType,
+      fallback: _difficulty,
+    );
     return CalmCard(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _sectionHeading('مستوى الصعوبة', Icons.speed_rounded,
-              'يؤثر في مستوى التحدي ومضاعف النقاط.'),
+              'اختر المستوى بنفسك أو استخدم اقتراح المنافس الافتراضي.'),
+          if (_playMode == ArenaPlayMode.vsVirtualRival &&
+              experience?.adaptiveDifficultyEnabled == true &&
+              recommended != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'المقترح: ${recommended.arabicLabel}. يتغير بعد عدة نتائج متتالية فقط؛ الخسارة لا تخصم نقاطاً ولا تُعد عقوبة.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.4,
+              ),
+            ),
+            if (_difficultyManuallySelected)
+              TextButton.icon(
+                onPressed: () =>
+                    setState(() => _difficultyManuallySelected = false),
+                icon: const Icon(Icons.auto_awesome_rounded),
+                label: const Text('استخدم المستوى المقترح'),
+              ),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
@@ -1195,7 +1389,10 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
                 ),
                 selected: _difficulty == difficulty,
                 selectedColor: difficulty.color.withOpacity(0.18),
-                onSelected: (_) => setState(() => _difficulty = difficulty),
+                onSelected: (_) => setState(() {
+                  _difficulty = difficulty;
+                  _difficultyManuallySelected = true;
+                }),
                 side: BorderSide(
                   color: _difficulty == difficulty
                       ? difficulty.color
@@ -1251,14 +1448,22 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
           ] else if (_playMode == ArenaPlayMode.dualPlayerLocal) ...[
             _nameField(
               controller: _p1NameCtrl,
-              label: 'اسم اللاعب الأول',
+              label: 'اسم اللاعب الأول (اختياري)',
               icon: Icons.person_rounded,
             ),
             const SizedBox(height: 10),
             _nameField(
               controller: _p2NameCtrl,
-              label: 'اسم اللاعب الثاني',
+              label: 'اسم اللاعب الثاني (اختياري)',
               icon: Icons.group_rounded,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'النتيجة والأسماء تبقى على شاشة هذه الجولة فقط؛ لا تُضاف إلى سجل العائلة أو نقاط الحساب.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.4,
+              ),
             ),
           ] else if (famProv.members.isEmpty) ...[
             Text(
@@ -1408,94 +1613,197 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
     dynamic palette,
     FamilyChallengeProvider famProv,
     HasanatProvider? hasanat,
+    ArenaExperienceProvider? experience,
   ) {
     final config = _buildConfig(famProv, hasanat);
     final theme = Theme.of(context);
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Column(
-        children: [
-          Material(
-            color: theme.colorScheme.surface,
-            elevation: 0,
-            child: SafeArea(
-              bottom: false,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1100),
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.fromSTEB(12, 7, 18, 8),
-                    child: Row(
-                      children: [
-                        IconButton.filledTonal(
-                          tooltip: 'إنهاء الجولة والعودة للإعدادات',
-                          onPressed: () =>
-                              setState(() => _phase = _ArenaStagePhase.lobby),
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+    final lowPowerMode = experience?.useBatterySaverFor(
+          logicalWidth: MediaQuery.sizeOf(context).width,
+          devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+        ) ??
+        false;
+    return PopScope<Object?>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _pauseMatch('تم إيقاف الجولة مؤقتًا.');
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          children: [
+            Column(
+              children: [
+                Material(
+                  color: theme.colorScheme.surface,
+                  elevation: 0,
+                  child: SafeArea(
+                    bottom: false,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1100),
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                              12, 7, 18, 8),
+                          child: Row(
                             children: [
-                              Text(
-                                '${widget.game.emoji}  ${widget.game.title}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w800,
+                              IconButton.filledTonal(
+                                tooltip: 'إيقاف الجولة مؤقتًا',
+                                onPressed: () => _pauseMatch(),
+                                icon: const Icon(Icons.pause_rounded),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${widget.game.emoji}  ${widget.game.title}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '${_selectedWorld.emblemEmoji} ${_selectedWorld.name}  •  ${_selectedHero.name}  •  ${_difficulty.arabicLabel}',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        color:
+                                            theme.colorScheme.onSurfaceVariant,
+                                        height: 1.25,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              const SizedBox(height: 3),
-                              Text(
-                                '${_selectedWorld.emblemEmoji} ${_selectedWorld.name}  •  ${_selectedHero.name}  •  ${_difficulty.arabicLabel}',
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                  height: 1.25,
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.primaryContainer,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: const Color(0xFFB99C64)
+                                        .withOpacity(.38),
+                                  ),
+                                ),
+                                child: Text(
+                                  _matchPaused.value ? 'موقوفة' : 'الجولة نشطة',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: theme.colorScheme.onPrimaryContainer,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: const Color(0xFFB99C64).withOpacity(.38),
-                            ),
-                          ),
-                          child: Text(
-                            'الجولة نشطة',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: theme.colorScheme.onPrimaryContainer,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
+                  ),
+                ),
+                Expanded(
+                  child: Arena3DGameStage(
+                    key: ValueKey('match_${widget.game.id}_$_matchSeed'),
+                    config: config,
+                    palette: palette,
+                    onFinished: _handleMatchFinished,
+                    matchPaused: _matchPaused,
+                    visualEffectsEnabled:
+                        experience?.gameVisualEffectsEnabled ?? true,
+                    lowPowerMode: lowPowerMode,
+                  ),
+                ),
+              ],
+            ),
+            if (_matchPaused.value)
+              Positioned.fill(child: _buildPauseOverlay(theme)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPauseOverlay(ThemeData theme) {
+    return Material(
+      color: Colors.black.withOpacity(.82),
+      child: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(18),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 430),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Icon(
+                        Icons.pause_circle_outline_rounded,
+                        size: 48,
+                        color: theme.colorScheme.primary,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'الجولة متوقفة مؤقتًا',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _pauseMessage,
+                        textAlign: TextAlign.center,
+                        style:
+                            theme.textTheme.bodyMedium?.copyWith(height: 1.45),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'تُستكمل الجولة ما دام التطبيق مفتوحًا. إذا أُغلق التطبيق قسرًا، ستبدأ جولة جديدة بدل استعادة اللوحة الدقيقة.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      FilledButton.icon(
+                        onPressed: _resumeMatch,
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        label: const Text('استكمال الجولة'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(50),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => setState(() {
+                          _matchPaused.value = false;
+                          _phase = _ArenaStagePhase.lobby;
+                        }),
+                        icon: const Icon(Icons.exit_to_app_rounded),
+                        label: const Text('إنهاء الجولة والعودة للإعدادات'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(48),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
-          Expanded(
-            child: Arena3DGameStage(
-              key: ValueKey('match_${widget.game.id}_$_matchSeed'),
-              config: config,
-              palette: palette,
-              onFinished: _handleMatchFinished,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

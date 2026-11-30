@@ -95,32 +95,44 @@ class GameJourneyProvider extends ChangeNotifier {
     ),
   ];
 
-  static const List<GameJourneyQuest> weeklyQuests = [
-    GameJourneyQuest(
-      id: 'two_rounds',
-      title: 'جولتان على مهل',
-      description: 'أكمل جولتين في أي لعبة من ألعاب الصالة.',
-      target: 2,
-      metric: JourneyQuestMetric.completedRounds,
-      emblemName: 'شارة المثابرة',
-    ),
-    GameJourneyQuest(
-      id: 'two_games',
-      title: 'بوابتان مختلفتان',
-      description: 'جرّب لعبتين مختلفتين؛ لا يشترط الفوز ولا التتابع.',
-      target: 2,
-      metric: JourneyQuestMetric.differentGames,
-      emblemName: 'شارة الاستكشاف',
-    ),
-    GameJourneyQuest(
-      id: 'two_engines',
-      title: 'تجربة متنوعة',
-      description: 'استكشف محركَي لعب مختلفين خلال الأسبوع.',
-      target: 2,
-      metric: JourneyQuestMetric.differentEngines,
-      emblemName: 'شارة التنوع',
-    ),
-  ];
+  List<GameJourneyQuest> get weeklyQuests {
+    final start = _parseWeekKey(_weekKey) ?? _weekStart(_clock());
+    final epoch = DateTime(2024, 1, 1);
+    final rotation = (start.difference(epoch).inDays ~/ 7) % 6;
+    const roundTargets = [2, 3, 4, 2, 4, 3];
+    const gameTargets = [2, 3, 2, 4, 3, 4];
+    const engineTargets = [2, 2, 3, 3, 4, 2];
+    final rounds = roundTargets[rotation];
+    final games = gameTargets[rotation];
+    final engines = engineTargets[rotation];
+    return [
+      GameJourneyQuest(
+        id: 'two_rounds',
+        title: 'جولات على مهل',
+        description: 'أكمل $rounds جولات في أي لعبة من ألعاب الصالة.',
+        target: rounds,
+        metric: JourneyQuestMetric.completedRounds,
+        emblemName: 'شارة المثابرة',
+      ),
+      GameJourneyQuest(
+        id: 'two_games',
+        title: 'بوابات مختلفة',
+        description:
+            'جرّب $games ألعاب مختلفة؛ لا يشترط الفوز أو اللعب يومياً.',
+        target: games,
+        metric: JourneyQuestMetric.differentGames,
+        emblemName: 'شارة الاستكشاف',
+      ),
+      GameJourneyQuest(
+        id: 'two_engines',
+        title: 'تجربة متنوعة',
+        description: 'استكشف $engines محركات لعب مختلفة خلال الأسبوع.',
+        target: engines,
+        metric: JourneyQuestMetric.differentEngines,
+        emblemName: 'شارة التنوع',
+      ),
+    ];
+  }
 
   static const Map<String, String> _seasonNames = {
     '0': 'موسم البدايات',
