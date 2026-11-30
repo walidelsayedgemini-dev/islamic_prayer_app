@@ -122,6 +122,9 @@ void main() {
 
   testWidgets('bottom navigation respects enlarged text and reduced motion',
       (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
     await tester.pumpWidget(MaterialApp(
       home: MediaQuery(
         data: const MediaQueryData(
