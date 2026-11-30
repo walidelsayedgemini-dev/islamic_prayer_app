@@ -39,6 +39,7 @@ class BackupBundle {
     'firdaws_competitions_won': BackupValueKind.integer,
     'firdaws_competition_points': BackupValueKind.integer,
     'firdaws_best_streak': BackupValueKind.integer,
+    'firdaws_game_journey_v1': BackupValueKind.string,
     // Hasanat game progress; internal snapshot intentionally omitted.
     'hasanat_balance_v1': BackupValueKind.integer,
     'hasanat_lifetime_v1': BackupValueKind.integer,
@@ -97,6 +98,7 @@ class BackupBundle {
   static const Set<String> _jsonStringKeys = {
     'firdaws_prayer_logs',
     'firdaws_mission_progress',
+    'firdaws_game_journey_v1',
     'hasanat_equipped_skins_v1',
     'hasanat_event_metrics_v1',
     'hasanat_ledger_v1',

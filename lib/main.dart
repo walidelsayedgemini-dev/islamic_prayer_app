@@ -8,6 +8,7 @@ import 'widgets/in_app_reminder_host.dart';
 import 'providers/settings_provider.dart';
 import 'providers/audio_player_provider.dart';
 import 'providers/firdaws_user_provider.dart';
+import 'providers/game_journey_provider.dart';
 import 'providers/hoor_companion_provider.dart';
 import 'providers/jannati_provider.dart';
 import 'providers/family_challenge_provider.dart';
@@ -39,6 +40,7 @@ void main() async {
   final jannatiProvider = JannatiProvider();
   final hoorCompanionProvider = HoorCompanionProvider();
   final familyChallengeProvider = FamilyChallengeProvider();
+  final gameJourneyProvider = GameJourneyProvider();
   final hasanatProvider = HasanatProvider();
 
   // تشغيل التطبيق فوراً دون انتظار عمليات الحساسات أو التنبيهات
@@ -58,6 +60,8 @@ void main() async {
             value: hoorCompanionProvider),
         ChangeNotifierProvider<FamilyChallengeProvider>.value(
             value: familyChallengeProvider),
+        ChangeNotifierProvider<GameJourneyProvider>.value(
+            value: gameJourneyProvider),
         ChangeNotifierProvider<HasanatProvider>.value(value: hasanatProvider),
       ],
       child: const IslamicPrayerApp(),
@@ -77,6 +81,11 @@ void main() async {
         await jannatiProvider.init();
         await hoorCompanionProvider.init();
         await familyChallengeProvider.init();
+        try {
+          await gameJourneyProvider.init();
+        } catch (e) {
+          debugPrint('Optional game journey init: $e');
+        }
         await hasanatProvider.init();
         settingsProvider.syncAllNotifications();
         firdawsBootReadyNotifier.value = true;
@@ -145,6 +154,10 @@ class _IslamicPrayerAppState extends State<IslamicPrayerApp>
     if (state == AppLifecycleState.resumed) {
       _syncNativeState();
       _checkForegroundPrayerArrival();
+      try {
+        unawaited(Provider.of<GameJourneyProvider>(context, listen: false)
+            .refreshPeriod());
+      } catch (_) {}
       final now = DateTime.now();
       if (_lastNotificationSyncAt == null ||
           now.difference(_lastNotificationSyncAt!).inMinutes >= 15) {

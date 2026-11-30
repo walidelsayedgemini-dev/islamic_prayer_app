@@ -22,6 +22,7 @@ import '../widgets/paradise_ui.dart';
 import '../widgets/sacred_reference_widgets.dart';
 import 'about_me_screen.dart';
 import 'arena_hub_screen.dart';
+import 'game_journey_screen.dart';
 import 'islamic_books_sheet.dart';
 import 'islamic_greeting_cards_sheet.dart';
 import 'islamic_stories_screen.dart';
@@ -808,6 +809,14 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
         subtitle: 'تجارب مختارة بعناية',
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const ArenaHubScreen()),
+        ),
+      ),
+      _HomeShortcut(
+        icon: Icons.route_rounded,
+        title: 'رحلة الألعاب',
+        subtitle: 'مراحل وتحديات أسبوعية اختيارية',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const GameJourneyScreen()),
         ),
       ),
     ];

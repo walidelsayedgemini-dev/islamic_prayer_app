@@ -46,10 +46,12 @@ class _HasanatFloatingToast {
 /// طبقة تفاعلية حيّة للأحداث المباشرة وصناديق الجوائز فوق جميع ألعاب الـ 30
 class ArenaLiveEventsOverlay extends StatefulWidget {
   final ArenaMatchConfig config;
+  final bool reduceMotion;
 
   const ArenaLiveEventsOverlay({
     super.key,
     required this.config,
+    this.reduceMotion = false,
   });
 
   @override
@@ -79,9 +81,15 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
       _nextCrateAtSec = 2.6;
     }
 
-    _tickTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+    _startTicker();
+  }
+
+  void _startTicker() {
+    _tickTimer?.cancel();
+    final interval = Duration(milliseconds: widget.reduceMotion ? 250 : 50);
+    final dt = interval.inMilliseconds / 1000;
+    _tickTimer = Timer.periodic(interval, (_) {
       if (!mounted) return;
-      const dt = 0.05;
       _elapsedSec += dt;
 
       final ev = widget.config.activeEvent;
@@ -89,9 +97,8 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
 
       if (_elapsedSec >= _nextCrateAtSec && _crates.length < 3) {
         _nextCrateAtSec = _elapsedSec + crateInterval;
-        final jackpot = ev != null
-            ? _rng.nextDouble() < 0.42
-            : _rng.nextDouble() < 0.22;
+        final jackpot =
+            ev != null ? _rng.nextDouble() < 0.42 : _rng.nextDouble() < 0.22;
         final xSide = _rng.nextBool()
             ? (0.12 + _rng.nextDouble() * 0.18)
             : (0.70 + _rng.nextDouble() * 0.18);
@@ -111,10 +118,12 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
         _triggerMidGameEventWave();
       }
 
-      for (final c in _crates) {
-        c.yFraction += c.speed * dt;
+      if (!widget.reduceMotion) {
+        for (final c in _crates) {
+          c.yFraction += c.speed * dt;
+        }
+        _crates.removeWhere((c) => c.yFraction > 0.76);
       }
-      _crates.removeWhere((c) => c.yFraction > 0.76);
 
       for (final toast in _toasts) {
         toast.life -= dt * 1.15;
@@ -130,6 +139,12 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
 
       setState(() {});
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ArenaLiveEventsOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reduceMotion != widget.reduceMotion) _startTicker();
   }
 
   void _triggerMidGameEventWave() {
@@ -232,8 +247,8 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: widget.config.world.glowColor
-                                .withOpacity(0.45),
+                            color:
+                                widget.config.world.glowColor.withOpacity(0.45),
                             blurRadius: 14,
                           ),
                         ],
@@ -261,7 +276,9 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
               final col = crate.isJackpot
                   ? const Color(0xFFFBBF24)
                   : const Color(0xFF10B981);
-              final bob = math.sin(_elapsedSec * 5.0 + crate.id) * 4.0;
+              final bob = widget.reduceMotion
+                  ? 0.0
+                  : math.sin(_elapsedSec * 5.0 + crate.id) * 4.0;
               return Positioned(
                 left: cx - 28,
                 top: cy - 28 + bob,
@@ -318,7 +335,8 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
             // إشعارات جمع الحسنات الفورية
             ..._toasts.map((toast) {
               final cx = (toast.normalizedX * w).clamp(48.0, w - 48.0);
-              final cy = (toast.yFraction * h - (1.0 - toast.life) * 42)
+              final cy = (toast.yFraction * h -
+                      (widget.reduceMotion ? 0 : (1.0 - toast.life) * 42))
                   .clamp(60.0, h - 100.0);
               return Positioned(
                 left: cx - 50,
@@ -326,7 +344,8 @@ class _ArenaLiveEventsOverlayState extends State<ArenaLiveEventsOverlay> {
                 width: 100,
                 child: IgnorePointer(
                   child: Opacity(
-                    opacity: toast.life.clamp(0.0, 1.0),
+                    opacity:
+                        widget.reduceMotion ? 1.0 : toast.life.clamp(0.0, 1.0),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 4),

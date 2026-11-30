@@ -7,6 +7,7 @@ import '../models/events_missions_catalog.dart';
 import '../models/hasanat_store_catalog.dart';
 import '../providers/family_challenge_provider.dart';
 import '../providers/firdaws_user_provider.dart';
+import '../providers/game_journey_provider.dart';
 import '../providers/hasanat_provider.dart';
 import '../providers/jannati_provider.dart';
 import '../providers/settings_provider.dart';
@@ -105,10 +106,23 @@ class _ArenaGamePlayScreenState extends State<ArenaGamePlayScreen> {
     final userProv = context.read<FirdawsUserProvider>();
     final famProv = context.read<FamilyChallengeProvider>();
     final jannatiProv = context.read<JannatiProvider>();
+    GameJourneyProvider? gameJourney;
+    try {
+      gameJourney = context.read<GameJourneyProvider>();
+    } catch (_) {}
     HasanatProvider? hasanat;
     try {
       hasanat = context.read<HasanatProvider>();
     } catch (_) {}
+
+    try {
+      await gameJourney?.recordMatchCompleted(
+        gameId: widget.game.id,
+        engineId: widget.game.engineType.name,
+      );
+    } catch (_) {
+      // Journey progress is optional and must not interrupt match results.
+    }
 
     final p1 = _p1NameCtrl.text.trim().isEmpty
         ? userProv.displayName

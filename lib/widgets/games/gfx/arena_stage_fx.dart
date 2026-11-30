@@ -67,9 +67,34 @@ class ArenaStageFxController extends ChangeNotifier {
   double _clockSec = 0.0;
   double _shakeIntensity = 0.0;
   double _damageFlash = 0.0;
+  bool _reducedMotion = false;
 
   double get clockSec => _clockSec;
   double get damageFlash => _damageFlash;
+  bool get reducedMotion => _reducedMotion;
+
+  void setReducedMotion(bool value) {
+    if (_reducedMotion == value) return;
+    _reducedMotion = value;
+    if (value) {
+      _rings.clear();
+      _particles.clear();
+      _shakeIntensity = 0;
+      _damageFlash = 0;
+    }
+    if (_ticker != null) {
+      _ticker!.cancel();
+      _ticker = null;
+    }
+    if (_popups.isNotEmpty ||
+        _rings.isNotEmpty ||
+        _particles.isNotEmpty ||
+        _shakeIntensity > 0 ||
+        _damageFlash > 0) {
+      _ensureTicker();
+    }
+    notifyListeners();
+  }
 
   Offset get shakeOffset {
     if (_shakeIntensity <= 0.1) return Offset.zero;
@@ -80,8 +105,11 @@ class ArenaStageFxController extends ChangeNotifier {
 
   void _ensureTicker() {
     if (_ticker != null) return;
-    _ticker = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      _clockSec += 0.016;
+    final step = _reducedMotion
+        ? const Duration(milliseconds: 100)
+        : const Duration(milliseconds: 16);
+    _ticker = Timer.periodic(step, (_) {
+      _clockSec += step.inMilliseconds / 1000;
       if (_shakeIntensity > 0) {
         _shakeIntensity = math.max(0.0, _shakeIntensity - 0.55);
       }
@@ -123,15 +151,17 @@ class ArenaStageFxController extends ChangeNotifier {
         createdSec: _clockSec,
       ),
     );
-    _rings.add(
-      _FxRing(
-        normPos: normPos,
-        color: c,
-        maxRadius: pts >= 50 ? 78.0 : 58.0,
-        createdSec: _clockSec,
-      ),
-    );
-    _spawnBurst(normPos, c, count: pts >= 50 ? 14 : 9);
+    if (!_reducedMotion) {
+      _rings.add(
+        _FxRing(
+          normPos: normPos,
+          color: c,
+          maxRadius: pts >= 50 ? 78.0 : 58.0,
+          createdSec: _clockSec,
+        ),
+      );
+      _spawnBurst(normPos, c, count: pts >= 50 ? 14 : 9);
+    }
     ArenaSfxService.instance.playScore();
     _ensureTicker();
     notifyListeners();
@@ -151,15 +181,17 @@ class ArenaStageFxController extends ChangeNotifier {
         durationSec: 1.10,
       ),
     );
-    _rings.add(
-      _FxRing(
-        normPos: pos,
-        color: col,
-        maxRadius: 96.0,
-        createdSec: _clockSec,
-      ),
-    );
-    _spawnBurst(pos, col, count: 16);
+    if (!_reducedMotion) {
+      _rings.add(
+        _FxRing(
+          normPos: pos,
+          color: col,
+          maxRadius: 96.0,
+          createdSec: _clockSec,
+        ),
+      );
+      _spawnBurst(pos, col, count: 16);
+    }
     ArenaSfxService.instance.playCombo();
     _ensureTicker();
     notifyListeners();
@@ -177,15 +209,17 @@ class ArenaStageFxController extends ChangeNotifier {
         durationSec: 1.15,
       ),
     );
-    _rings.add(
-      _FxRing(
-        normPos: normPos,
-        color: col,
-        maxRadius: 88.0,
-        createdSec: _clockSec,
-      ),
-    );
-    _spawnBurst(normPos, col, count: 16);
+    if (!_reducedMotion) {
+      _rings.add(
+        _FxRing(
+          normPos: normPos,
+          color: col,
+          maxRadius: 88.0,
+          createdSec: _clockSec,
+        ),
+      );
+      _spawnBurst(normPos, col, count: 16);
+    }
     ArenaSfxService.instance.playCrate();
     _ensureTicker();
     notifyListeners();
@@ -207,15 +241,17 @@ class ArenaStageFxController extends ChangeNotifier {
           createdSec: _clockSec,
         ),
       );
-      _rings.add(
-        _FxRing(
-          normPos: normPos,
-          color: shieldCol,
-          maxRadius: 84.0,
-          createdSec: _clockSec,
-        ),
-      );
-      _spawnBurst(normPos, shieldCol, count: 12);
+      if (!_reducedMotion) {
+        _rings.add(
+          _FxRing(
+            normPos: normPos,
+            color: shieldCol,
+            maxRadius: 84.0,
+            createdSec: _clockSec,
+          ),
+        );
+        _spawnBurst(normPos, shieldCol, count: 12);
+      }
       ArenaSfxService.instance.playTap();
     } else {
       const dmgCol = Color(0xFFEF4444);
@@ -228,17 +264,19 @@ class ArenaStageFxController extends ChangeNotifier {
           createdSec: _clockSec,
         ),
       );
-      _rings.add(
-        _FxRing(
-          normPos: normPos,
-          color: dmgCol,
-          maxRadius: 82.0,
-          createdSec: _clockSec,
-        ),
-      );
-      _spawnBurst(normPos, dmgCol, count: 14);
-      _shakeIntensity = 9.0;
-      _damageFlash = 0.85;
+      if (!_reducedMotion) {
+        _rings.add(
+          _FxRing(
+            normPos: normPos,
+            color: dmgCol,
+            maxRadius: 82.0,
+            createdSec: _clockSec,
+          ),
+        );
+        _spawnBurst(normPos, dmgCol, count: 14);
+        _shakeIntensity = 9.0;
+        _damageFlash = 0.85;
+      }
       ArenaSfxService.instance.playDamage();
     }
     _ensureTicker();
@@ -247,6 +285,10 @@ class ArenaStageFxController extends ChangeNotifier {
 
   void emitTap(Offset normPos, {Color? color}) {
     final c = color ?? const Color(0xFF38BDF8);
+    if (_reducedMotion) {
+      ArenaSfxService.instance.playTap();
+      return;
+    }
     _rings.add(
       _FxRing(
         normPos: normPos,
@@ -355,9 +397,10 @@ class _ArenaStageFxPainter extends CustomPainter {
     // 2. موجات الصدمة المضيئة
     for (final ring in controller._rings) {
       final p = ((now - ring.createdSec) / ring.durationSec).clamp(0.0, 1.0);
-      final center = Offset(ring.normPos.dx * size.width, ring.normPos.dy * size.height);
+      final center =
+          Offset(ring.normPos.dx * size.width, ring.normPos.dy * size.height);
       final radius = 8.0 + ring.maxRadius * Curves.easeOut.transform(p);
-      final alpha = (1.0 - p).clamp(0.0, 1.0);
+      final alpha = controller.reducedMotion ? 1.0 : (1.0 - p).clamp(0.0, 1.0);
       canvas.drawCircle(
         center,
         radius,
@@ -379,10 +422,14 @@ class _ArenaStageFxPainter extends CustomPainter {
     // 3. شرارات الانفجار
     for (final pt in controller._particles) {
       final p = ((now - pt.createdSec) / pt.durationSec).clamp(0.0, 1.0);
-      final origin = Offset(pt.normPos.dx * size.width, pt.normPos.dy * size.height);
+      final origin =
+          Offset(pt.normPos.dx * size.width, pt.normPos.dy * size.height);
       final eased = Curves.easeOutCubic.transform(p);
-      final pos = origin +
-          Offset(math.cos(pt.angle), math.sin(pt.angle)) * (pt.speedPx * eased);
+      final pos = controller.reducedMotion
+          ? origin
+          : origin +
+              Offset(math.cos(pt.angle), math.sin(pt.angle)) *
+                  (pt.speedPx * eased);
       canvas.drawCircle(
         pos,
         pt.size * (1.0 - p * 0.5),
@@ -393,10 +440,15 @@ class _ArenaStageFxPainter extends CustomPainter {
     // 4. النصوص العائمة المتوهجة (+نقاط، كومبو، +حسنات)
     for (final pop in controller._popups) {
       final p = ((now - pop.createdSec) / pop.durationSec).clamp(0.0, 1.0);
-      final alpha = p < 0.2 ? (p / 0.2) : (1.0 - (p - 0.2) / 0.8);
+      final alpha = controller.reducedMotion
+          ? 1.0
+          : p < 0.2
+              ? (p / 0.2)
+              : (1.0 - (p - 0.2) / 0.8);
       final center = Offset(
         pop.normPos.dx * size.width,
-        pop.normPos.dy * size.height - p * 54.0,
+        pop.normPos.dy * size.height -
+            (controller.reducedMotion ? 0 : p * 54.0),
       );
       final tp = TextPainter(
         text: TextSpan(
@@ -423,8 +475,10 @@ class _ArenaStageFxPainter extends CustomPainter {
       tp.paint(
         canvas,
         Offset(
-          (center.dx - tp.width * 0.5).clamp(8.0, math.max(8.0, size.width - tp.width - 8.0)),
-          (center.dy - tp.height * 0.5).clamp(8.0, math.max(8.0, size.height - tp.height - 8.0)),
+          (center.dx - tp.width * 0.5)
+              .clamp(8.0, math.max(8.0, size.width - tp.width - 8.0)),
+          (center.dy - tp.height * 0.5)
+              .clamp(8.0, math.max(8.0, size.height - tp.height - 8.0)),
         ),
       );
     }

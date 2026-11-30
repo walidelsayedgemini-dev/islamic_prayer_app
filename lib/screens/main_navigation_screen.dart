@@ -17,6 +17,7 @@ import 'about_me_screen.dart';
 import 'family_challenge_screen.dart';
 import 'events_missions_screen.dart';
 import 'arena_hub_screen.dart';
+import 'game_journey_screen.dart';
 import 'hasanat_store_screen.dart';
 import 'prayer_stats_screen.dart';
 import 'backup_screen.dart';
@@ -847,6 +848,13 @@ class _FirdawsMorePageState extends State<FirdawsMorePage> {
         onTap: () => open(const EventsMissionsScreen()),
       ),
       _ActivityDoorData(
+        icon: Icons.route_rounded,
+        title: 'رحلة ألعاب الفردوس',
+        subtitle: 'مسار مراحل وشارات وتحديات أسبوعية اختيارية.',
+        searchTerms: const ['رحلة الألعاب', 'المراحل', 'الشارات', 'التحديات'],
+        onTap: () => open(const GameJourneyScreen()),
+      ),
+      _ActivityDoorData(
         icon: Icons.sports_esports_outlined,
         title: 'صالة الألعاب والرحلات',
         subtitle: 'استكشف الألعاب وخيارات اللعب مع العائلة.',
@@ -934,7 +942,7 @@ class _FirdawsMorePageState extends State<FirdawsMorePage> {
             ),
           ),
           const SizedBox(height: 27),
-_MoreSearchField(
+          _MoreSearchField(
             controller: _searchController,
             onClear: () => _searchController.clear(),
           ),

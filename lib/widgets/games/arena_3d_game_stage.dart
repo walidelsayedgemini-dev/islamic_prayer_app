@@ -62,6 +62,12 @@ class _Arena3DGameStageState extends State<Arena3DGameStage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _fxController.setReducedMotion(MediaQuery.disableAnimationsOf(context));
+  }
+
+  @override
   void dispose() {
     _fxController.dispose();
     super.dispose();
@@ -143,6 +149,7 @@ class _Arena3DGameStageState extends State<Arena3DGameStage> {
           Positioned.fill(
             child: ArenaLiveEventsOverlay(
               config: widget.config,
+              reduceMotion: MediaQuery.disableAnimationsOf(context),
             ),
           ),
           Positioned.fill(

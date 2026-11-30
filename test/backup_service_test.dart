@@ -24,6 +24,10 @@ void main() {
         'completedPages': <int>[1, 2, 3],
       }),
       'quran_khatma_auto_record_on_save_v1': true,
+      'firdaws_game_journey_v1': jsonEncode(<String, Object?>{
+        'version': 1,
+        'completedStages': <String>['journey_memory_gate'],
+      }),
       'lat': 24.7,
       'lng': 46.6,
       'adhan_voice': 'madinah',
@@ -47,6 +51,7 @@ void main() {
         'firdaws_total_dhikr',
         'quran_khatma_plan_v1',
         'quran_khatma_auto_record_on_save_v1',
+        'firdaws_game_journey_v1',
       ]),
     );
     expect(data.keys, isNot(contains('lat')));

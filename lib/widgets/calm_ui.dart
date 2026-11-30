@@ -39,27 +39,46 @@ class CalmPage extends StatelessWidget {
                 return Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1160),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(
-                              horizontal, compact ? 12 : 18, horizontal, 10),
-                          child: _CalmEditorialHeader(
-                            title: title,
-                            subtitle: subtitle,
-                            actions: actions,
-                            compact: compact,
+                    child: scroll
+                        ? SingleChildScrollView(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(horizontal,
+                                      compact ? 12 : 18, horizontal, 10),
+                                  child: _CalmEditorialHeader(
+                                    title: title,
+                                    subtitle: subtitle,
+                                    actions: actions,
+                                    compact: compact,
+                                  ),
+                                ),
+                                Padding(padding: contentPadding, child: child),
+                              ],
+                            ),
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Padding(
+                                padding: EdgeInsets.fromLTRB(horizontal,
+                                    compact ? 12 : 18, horizontal, 10),
+                                child: _CalmEditorialHeader(
+                                  title: title,
+                                  subtitle: subtitle,
+                                  actions: actions,
+                                  compact: compact,
+                                ),
+                              ),
+                              Expanded(
+                                child: Padding(
+                                  padding: contentPadding,
+                                  child: child,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                        Expanded(
-                          child: scroll
-                              ? SingleChildScrollView(
-                                  padding: contentPadding, child: child)
-                              : Padding(padding: contentPadding, child: child),
-                        ),
-                      ],
-                    ),
                   ),
                 );
               },
@@ -169,12 +188,16 @@ class _CalmEditorialHeader extends StatelessWidget {
                       const Icon(Icons.spa_rounded,
                           size: 17, color: Color(0xFFE4D0A0)),
                       const SizedBox(width: 8),
-                      Text(
-                        'رفيقك إلى الطمأنينة',
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: Colors.white.withOpacity(.94),
-                          letterSpacing: .25,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          'رفيقك إلى الطمأنينة',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: Colors.white.withOpacity(.94),
+                            letterSpacing: .25,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ],
