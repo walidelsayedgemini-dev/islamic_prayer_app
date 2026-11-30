@@ -234,19 +234,32 @@ class FirdawsBottomNavigation extends StatelessWidget {
               ),
             ],
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: indices.map((index) {
-              final destination =
-                  firdawsDestinations.firstWhere((item) => item.index == index);
-              return Expanded(
-                child: _BottomDestinationButton(
-                  destination: destination,
-                  selected: selectedNavigationIndex == index,
-                  onTap: () => onNavigate(index),
-                ),
-              );
-            }).toList(),
+          child: Semantics(
+            container: true,
+            explicitChildNodes: true,
+            label: 'التنقل الرئيسي',
+            child: FocusTraversalGroup(
+              policy: OrderedTraversalPolicy(),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: indices.asMap().entries.map((entry) {
+                  final order = entry.key;
+                  final index = entry.value;
+                  final destination = firdawsDestinations
+                      .firstWhere((item) => item.index == index);
+                  return Expanded(
+                    child: FocusTraversalOrder(
+                      order: NumericFocusOrder(order.toDouble()),
+                      child: _BottomDestinationButton(
+                        destination: destination,
+                        selected: selectedNavigationIndex == index,
+                        onTap: () => onNavigate(index),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
           ),
         ),
       ),
@@ -270,15 +283,20 @@ class _BottomDestinationButton extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final foreground = selected ? scheme.primary : scheme.onSurfaceVariant;
     return Semantics(
+      key: ValueKey('bottom-navigation-${destination.index}'),
       button: true,
       selected: selected,
+      inMutuallyExclusiveGroup: true,
       label: destination.label,
+      onTap: onTap,
+      excludeSemantics: true,
       child: InkWell(
         onTap: onTap,
         excludeFromSemantics: true,
         borderRadius: BorderRadius.circular(17),
+        focusColor: scheme.primary.withOpacity(.12),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 62),
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 62),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
             child: Column(
@@ -307,10 +325,8 @@ class _BottomDestinationButton extends StatelessWidget {
                   destination.label,
                   textAlign: TextAlign.center,
                   softWrap: true,
-                  maxLines: 2,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: foreground,
-                        fontSize: 11,
                         height: 1.18,
                         fontWeight:
                             selected ? FontWeight.w700 : FontWeight.w500,
@@ -389,28 +405,46 @@ class FirdawsSidebar extends StatelessWidget {
                 child: _SidebarSectionLabel('مساراتك'),
               ),
               Expanded(
-                child: ListView(
-                  padding: EdgeInsets.zero,
-                  children: [
-                    for (final index in const [0, 2, 4, 9])
-                      _SidebarDestinationTile(
-                        destination: firdawsDestinations
-                            .firstWhere((item) => item.index == index),
-                        selected: selectedIndex == index,
-                        onTap: () => onNavigate(index),
-                      ),
-                    const Padding(
-                      padding: EdgeInsetsDirectional.fromSTEB(10, 18, 10, 8),
-                      child: _SidebarSectionLabel('متابعة واكتشاف'),
+                child: Semantics(
+                  container: true,
+                  explicitChildNodes: true,
+                  label: 'وجهات التنقل',
+                  child: FocusTraversalGroup(
+                    policy: OrderedTraversalPolicy(),
+                    child: ListView(
+                      padding: EdgeInsets.zero,
+                      children: [
+                        for (final index in const [0, 2, 4, 9])
+                          FocusTraversalOrder(
+                            order: NumericFocusOrder(
+                                const [0, 2, 4, 9].indexOf(index).toDouble()),
+                            child: _SidebarDestinationTile(
+                              destination: firdawsDestinations
+                                  .firstWhere((item) => item.index == index),
+                              selected: selectedIndex == index,
+                              onTap: () => onNavigate(index),
+                            ),
+                          ),
+                        const Padding(
+                          padding:
+                              EdgeInsetsDirectional.fromSTEB(10, 18, 10, 8),
+                          child: _SidebarSectionLabel('متابعة واكتشاف'),
+                        ),
+                        for (final index in const [1, 3, 5, 6, 8, 7])
+                          FocusTraversalOrder(
+                            order: NumericFocusOrder(
+                                (4 + const [1, 3, 5, 6, 8, 7].indexOf(index))
+                                    .toDouble()),
+                            child: _SidebarDestinationTile(
+                              destination: firdawsDestinations
+                                  .firstWhere((item) => item.index == index),
+                              selected: selectedIndex == index,
+                              onTap: () => onNavigate(index),
+                            ),
+                          ),
+                      ],
                     ),
-                    for (final index in const [1, 3, 5, 6, 8, 7])
-                      _SidebarDestinationTile(
-                        destination: firdawsDestinations
-                            .firstWhere((item) => item.index == index),
-                        selected: selectedIndex == index,
-                        onTap: () => onNavigate(index),
-                      ),
-                  ],
+                  ),
                 ),
               ),
               const Divider(height: 19),
@@ -475,36 +509,48 @@ class _SidebarDestinationTile extends StatelessWidget {
                 selected ? scheme.primary.withOpacity(.24) : Colors.transparent,
           ),
         ),
-        child: InkWell(
+        child: Semantics(
+          key: ValueKey('sidebar-navigation-${destination.index}'),
+          button: true,
+          selected: selected,
+          inMutuallyExclusiveGroup: true,
+          label: destination.label,
           onTap: onTap,
-          borderRadius: BorderRadius.circular(15),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(10, 9, 10, 9),
-            child: Row(
-              children: [
-                Icon(
-                  destination.icon,
-                  size: 21,
-                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    destination.label,
-                    softWrap: true,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: selected ? scheme.primary : scheme.onSurface,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      height: 1.28,
+          excludeSemantics: true,
+          child: InkWell(
+            onTap: onTap,
+            excludeFromSemantics: true,
+            borderRadius: BorderRadius.circular(15),
+            focusColor: scheme.primary.withOpacity(.12),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(10, 9, 10, 9),
+              child: Row(
+                children: [
+                  Icon(
+                    destination.icon,
+                    size: 21,
+                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      destination.label,
+                      softWrap: true,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: selected ? scheme.primary : scheme.onSurface,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                        height: 1.28,
+                      ),
                     ),
                   ),
-                ),
-                if (selected) ...[
-                  const SizedBox(width: 5),
-                  Icon(Icons.arrow_back_ios_new_rounded,
-                      size: 14, color: scheme.primary),
+                  if (selected) ...[
+                    const SizedBox(width: 5),
+                    Icon(Icons.arrow_back_ios_new_rounded,
+                        size: 14, color: scheme.primary),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

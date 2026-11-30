@@ -6,6 +6,27 @@ import 'package:islamic_prayer_app/models/backup_bundle.dart';
 import 'package:islamic_prayer_app/screens/backup_screen.dart';
 import 'package:islamic_prayer_app/services/backup_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+class _FailOnceAfterWriteStore extends InMemorySharedPreferencesStore {
+  _FailOnceAfterWriteStore()
+      : super.withData(<String, Object>{
+          'flutter.theme': 'day',
+          'flutter.firdaws_total_dhikr': 3,
+        });
+
+  bool _failed = false;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (!_failed && key == 'flutter.theme' && value == 'emerald_gold') {
+      _failed = true;
+      await super.setValue(valueType, key, value);
+      return false;
+    }
+    return super.setValue(valueType, key, value);
+  }
+}
 
 String _prayerLogsWithPrivateNotes() => jsonEncode(<String, Object?>{
       '2026-11-30': <String, Object?>{
@@ -174,7 +195,8 @@ void main() {
     expect(prefs.getString('theme'), 'day');
   });
 
-  test('authenticated AES-GCM export round-trips; wrong password is rejected',
+  test(
+      'encrypted export rejects wrong passwords and altered or truncated data before writes',
       () async {
     SharedPreferences.setMockInitialValues(<String, Object>{
       'theme': 'emerald_gold',
@@ -190,16 +212,98 @@ void main() {
     expect(envelope['ciphertext'], isA<String>());
     expect(raw, isNot(contains('emerald_gold')));
     expect(raw, isNot(contains('adhan_voice')));
+    expect(raw, isNot(contains(password)));
+    expect(
+      envelope.keys.toSet(),
+      <String>{
+        'app',
+        'version',
+        'exportedAt',
+        'encrypted',
+        'encryption',
+        'ciphertext',
+        'tag',
+      },
+    );
+    expect(
+      (envelope['encryption'] as Map).keys.toSet(),
+      <String>{'algorithm', 'kdf', 'iterations', 'salt', 'nonce'},
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('theme', 'day');
+    await prefs.setInt('firdaws_total_dhikr', 99);
+    expect(
+      prefs.getKeys(),
+      <String>{'theme', 'firdaws_total_dhikr', 'lat', 'adhan_voice'},
+    );
+
+    Future<void> expectRejectedWithoutWrites(String candidate,
+        {String? candidatePassword}) async {
+      await expectLater(
+        BackupService.inspectBackup(candidate, password: candidatePassword),
+        throwsA(isA<FormatException>()),
+      );
+      expect(prefs.getString('theme'), 'day');
+      expect(prefs.getInt('firdaws_total_dhikr'), 99);
+    }
+
     await expectLater(
       BackupService.inspectBackup(raw, password: 'incorrect-test-password'),
       throwsA(isA<FormatException>()),
     );
+    expect(prefs.getString('theme'), 'day');
+    expect(prefs.getInt('firdaws_total_dhikr'), 99);
+
+    final ciphertext = base64Decode(envelope['ciphertext'] as String);
+    ciphertext[ciphertext.length ~/ 2] ^= 1;
+    final alteredEnvelope = Map<String, dynamic>.from(envelope)
+      ..['ciphertext'] = base64Encode(ciphertext);
+    await expectRejectedWithoutWrites(jsonEncode(alteredEnvelope),
+        candidatePassword: password);
+
+    final originalCiphertext = base64Decode(envelope['ciphertext'] as String);
+    final truncatedEnvelope = Map<String, dynamic>.from(envelope)
+      ..['ciphertext'] = base64Encode(
+        originalCiphertext.sublist(0, originalCiphertext.length - 1),
+      );
+    await expectRejectedWithoutWrites(jsonEncode(truncatedEnvelope),
+        candidatePassword: password);
+    await expectRejectedWithoutWrites(raw.substring(0, raw.length - 12),
+        candidatePassword: password);
 
     final preview = await BackupService.inspectBackup(raw, password: password);
     expect(preview.isEncrypted, isTrue);
     expect(preview.bundle.values['theme'], 'emerald_gold');
     expect(preview.bundle.values['firdaws_total_dhikr'], 7);
     expect(preview.bundle.values.containsKey('lat'), isFalse);
+    expect(prefs.getString('theme'), 'day');
+    expect(prefs.getInt('firdaws_total_dhikr'), 99);
+  });
+
+  test('failed restore rolls partially applied values back to the old state',
+      () async {
+    final store = _FailOnceAfterWriteStore();
+    SharedPreferencesStorePlatform.instance = store;
+    final prefs = await SharedPreferences.getInstance();
+    final bundle = BackupBundle.capture(
+      <String, Object?>{
+        'theme': 'emerald_gold',
+        'firdaws_total_dhikr': 81,
+      },
+      exportedAt: DateTime.utc(2026, 1, 2),
+    );
+    final preview = await BackupService.inspectBackup(bundle.toPlainText());
+
+    final report = await BackupService.restorePreview(
+      preview,
+      preferences: prefs,
+    );
+
+    expect(report.succeeded, isFalse);
+    expect(report.rolledBack, isTrue);
+    expect(report.attemptedCount, 2);
+    expect(prefs.getString('theme'), 'day');
+    expect(prefs.getInt('firdaws_total_dhikr'), 3);
   });
 
   test('plaintext export removes nested private notes but keeps prayer records',

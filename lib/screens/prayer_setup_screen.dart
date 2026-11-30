@@ -136,7 +136,7 @@ class _PrayerSetupScreenState extends State<PrayerSetupScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'عند ضغطك على «استخدم GPS فقط»، يطلب التطبيق إذن الموقع لحساب مواقيت صلاتك؛ ولا يُطلب الإذن تلقائيًا.',
+                              'يظهر طلب إذن الموقع بعد ضغطك على «استخدم GPS فقط» ليحسب التطبيق مواقيت الصلاة حسب موقعك؛ لن يُطلب الإذن تلقائيًا.',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                                 height: 1.4,
@@ -180,6 +180,48 @@ class _PrayerSetupScreenState extends State<PrayerSetupScreen> {
                               icon: const Icon(Icons.public_rounded),
                               label:
                                   const Text('تحديد عبر الشبكة بعد الموافقة'),
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.info_outline_rounded,
+                                  size: 18,
+                                  color: scheme.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'رفض إذن الموقع لا يمنع استخدام التطبيق: اختر مدينة يدويًا أو تابع بالمواقيت المؤقتة، ويمكنك تجربة GPS مجددًا في أي وقت.',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                      height: 1.4,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.notifications_none_rounded,
+                                  size: 18,
+                                  color: scheme.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'إشعارات الصلاة اختيارية؛ لن نطلب إذنها أثناء الإعداد الأولي. يمكنك تفعيلها لاحقًا من إعدادات التنبيهات، ورفضها لا يمنعك من استخدام مواقيت الصلاة وبقية التطبيق.',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                      height: 1.4,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                             const Divider(height: 20),
                             Text(

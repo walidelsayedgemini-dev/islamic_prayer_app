@@ -58,6 +58,7 @@ class NotificationService {
 
   bool _isInitialized = false;
   bool _tzConfigured = false;
+  Future<void>? _initialization;
   Future<void> _prayerScheduleQueue = Future<void>.value();
   static const String salawatNotificationPayload = 'firdaws:salawat';
   static const String khatmaReminderPayload = 'firdaws:quran_khatma';
@@ -180,9 +181,21 @@ class NotificationService {
     tz.setLocalLocation(fallback);
   }
 
-  Future<void> initialize() async {
-    if (_isInitialized) return;
+  Future<void> initialize() {
+    if (_isInitialized) return Future<void>.value();
+    final inFlight = _initialization;
+    if (inFlight != null) return inFlight;
+    late final Future<void> trackedInitialization;
+    trackedInitialization = _initialize().whenComplete(() {
+      if (identical(_initialization, trackedInitialization)) {
+        _initialization = null;
+      }
+    });
+    _initialization = trackedInitialization;
+    return trackedInitialization;
+  }
 
+  Future<void> _initialize() async {
     try {
       configureLocalTimezone();
       await FirdawsNativeService().initialize();
@@ -226,6 +239,7 @@ class NotificationService {
   Future<bool> requestReminderPermissions() async {
     if (kIsWeb) return false;
     await initialize();
+    if (!_isInitialized) return false;
     try {
       if (defaultTargetPlatform == TargetPlatform.android) {
         final android = flutterLocalNotificationsPlugin
@@ -258,6 +272,7 @@ class NotificationService {
   Future<bool> requestKhatmaReminderPermissions() async {
     if (kIsWeb) return false;
     await initialize();
+    if (!_isInitialized) return false;
     try {
       if (defaultTargetPlatform == TargetPlatform.android) {
         final android = flutterLocalNotificationsPlugin
@@ -839,7 +854,8 @@ class NotificationService {
     }
 
     await cancelKhatmaReminderNotification();
-    configureLocalTimezone();
+    final deviceTimeZoneId = await FirdawsNativeService().getDeviceTimeZoneId();
+    configureLocalTimezone(locationTimeZoneId: deviceTimeZoneId);
     final scheduledAt = nextKhatmaReminderOccurrence(
       location: tz.local,
       now: DateTime.now(),
