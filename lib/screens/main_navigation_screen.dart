@@ -11,6 +11,7 @@ import 'settings_screen.dart';
 import 'quran_azkar_sheet.dart';
 import 'islamic_books_sheet.dart';
 import 'unified_search_screen.dart';
+import 'saved_items_screen.dart';
 import 'islamic_stories_screen.dart';
 import 'sahih_hadith_screen.dart';
 import 'about_me_screen.dart';
@@ -608,6 +609,15 @@ class FirdawsLibraryPage extends StatelessWidget {
                     'بحث محلي فوري في المحتوى والوجهات المتاحة على الجهاز.',
                 onTap: () => open(const UnifiedSearchScreen()),
               ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _LibraryDoor(
+            data: _LibraryDoorData(
+              icon: Icons.bookmarks_outlined,
+              title: 'محفوظاتي',
+              subtitle: 'ارجع إلى علامات المصحف والمفضلة، أو ابحث بينها.',
+              onTap: () => open(const SavedItemsScreen()),
             ),
           ),
           const SizedBox(height: 27),

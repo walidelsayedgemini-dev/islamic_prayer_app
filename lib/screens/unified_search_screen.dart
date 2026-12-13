@@ -11,6 +11,7 @@ import '../theme/islamic_theme.dart';
 import 'about_me_screen.dart';
 import 'arena_hub_screen.dart';
 import 'backup_screen.dart';
+import 'diagnostics_screen.dart';
 import 'events_missions_screen.dart';
 import 'family_challenge_screen.dart';
 import 'game_journey_screen.dart';
@@ -23,6 +24,7 @@ import 'privacy_data_screen.dart';
 import 'quran_azkar_sheet.dart';
 import 'quran_reader_screen.dart';
 import 'sahih_hadith_screen.dart';
+import 'saved_items_screen.dart';
 import 'settings_screen.dart';
 
 class UnifiedSearchScreen extends StatefulWidget {
@@ -536,6 +538,12 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
         return;
       case 'library':
         _leaveToMainNavigation(9);
+        return;
+      case 'saved_items':
+        await _pushTool(const SavedItemsScreen());
+        return;
+      case 'diagnostics':
+        await _pushTool(const DiagnosticsScreen());
         return;
       case 'settings':
         _leaveToMainNavigation(7);

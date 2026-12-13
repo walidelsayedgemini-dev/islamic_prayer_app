@@ -23,12 +23,14 @@ import '../theme/islamic_theme.dart';
 import '../widgets/audio_download_manager_sheet.dart';
 import '../widgets/calm_ui.dart';
 import '../widgets/comfort_settings_section.dart';
+import '../widgets/data_saver_settings_tile.dart';
 import '../widgets/manual_city_picker.dart';
 import '../widgets/paradise_ui.dart';
 import '../widgets/unified_theme_hub.dart';
 import '../widgets/user_profile_editor_sheet.dart';
 import 'adhan_alarm_screen.dart';
 import 'adhan_skin_gallery_screen.dart';
+import 'diagnostics_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen(
@@ -461,6 +463,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
         icon: Icons.person_outline_rounded,
         keywords: const ['الملف الشخصي تنزيلات صوتي محتوى'],
         builder: () => _buildAccountSection(context, user),
+      ),
+      _SettingsSectionDefinition(
+        id: 'data_and_status',
+        title: 'استخدام البيانات وحالة التطبيق',
+        icon: Icons.monitor_heart_outlined,
+        initiallyExpanded: false,
+        keywords: const [
+          'توفير البيانات باقة صور وسائط تشخيص التطبيق أذونات صلاحيات إصدار'
+        ],
+        builder: () => CalmCard(
+          child: Column(
+            children: [
+              const DataSaverSettingsTile(),
+              const CalmDivider(),
+              CalmActionTile(
+                icon: Icons.fact_check_outlined,
+                title: 'تشخيص التطبيق',
+                subtitle:
+                    'راجع إصدار التطبيق وحالة الموقع والتنبيهات على جهازك.',
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                      builder: (_) => const DiagnosticsScreen()),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
       if (arenaAvailable)
         _SettingsSectionDefinition(

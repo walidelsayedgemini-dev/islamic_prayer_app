@@ -490,6 +490,14 @@ const List<_SettingsSearchEntry> _settingsSearchIndex = [
     terms: ['الملف الشخصي', 'تنزيلات', 'محتوى'],
   ),
   _SettingsSearchEntry(
+    id: 'data_and_status',
+    title: 'توفير البيانات',
+    sectionTitle: 'استخدام البيانات وحالة التطبيق',
+    snippet: 'تقليل استهلاك الباقة عند عرض الصور والوسائط الاختيارية.',
+    query: 'توفير البيانات',
+    terms: ['الإنترنت', 'الباقة', 'استهلاك البيانات', 'صور', 'وسائط'],
+  ),
+  _SettingsSearchEntry(
     id: 'games',
     title: 'تجربة ألعاب الفردوس',
     sectionTitle: 'تجربة ألعاب الفردوس',
@@ -570,6 +578,20 @@ const List<_ToolSearchEntry> _toolSearchIndex = [
     group: 'التنقل الرئيسي',
     snippet: 'القرآن والأذكار والقراءة والتعلّم.',
     terms: ['قراءة', 'تعلّم'],
+  ),
+  _ToolSearchEntry(
+    id: 'saved_items',
+    title: 'محفوظاتي',
+    group: 'المكتبة',
+    snippet: 'علامات المصحف والمحتوى المفضل في مكان واحد.',
+    terms: ['العلامات المرجعية', 'المحفوظات', 'المفضلة'],
+  ),
+  _ToolSearchEntry(
+    id: 'diagnostics',
+    title: 'تشخيص التطبيق',
+    group: 'الإعدادات',
+    snippet: 'إصدار التطبيق وحالة الموقع والتنبيهات على هذا الجهاز.',
+    terms: ['أذونات', 'صلاحيات', 'الإصدار', 'تشخيص', 'حالة الجهاز'],
   ),
   _ToolSearchEntry(
     id: 'settings',
