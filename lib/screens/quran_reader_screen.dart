@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,19 +17,21 @@ import '../services/quran_bookmarks_store.dart';
 import '../services/quran_khatma_store.dart';
 import '../theme/islamic_theme.dart';
 import '../widgets/audio_download_manager_sheet.dart';
-import '../widgets/firdaws_brand_logo.dart';
+import '../widgets/firdaws_modal_sheet.dart';
 import '../widgets/persistent_audio_player_bar.dart';
 import '../widgets/nature_ui.dart';
 import '../widgets/paradise_ui.dart';
 
 class QuranReaderScreen extends StatefulWidget {
   final int? initialSurahNumber;
+  final int? initialAyahNumber;
   final int? initialHighlightAyah;
   final bool openTafsirOnStart;
 
   const QuranReaderScreen({
     super.key,
     this.initialSurahNumber,
+    this.initialAyahNumber,
     this.initialHighlightAyah,
     this.openTafsirOnStart = false,
   });
@@ -62,6 +65,12 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
   bool _autoRecordKhatmaOnPositionSave = false;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _readerScrollController = ScrollController();
+  final Map<String, GlobalKey> _readerItemKeys = {};
+
+  GlobalKey _readingItemKey(String id) => _readerItemKeys.putIfAbsent(
+        id,
+        () => GlobalKey(debugLabel: id),
+      );
 
   @override
   void initState() {
@@ -1027,15 +1036,19 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
       setState(() {
         _surahs = surahs;
         _activeSurah = initial;
-        _highlightedAyahNumber = widget.initialHighlightAyah;
+        _highlightedAyahNumber =
+            widget.initialAyahNumber ?? widget.initialHighlightAyah;
       });
-      if (initial != null && widget.initialHighlightAyah != null) {
+      final initialAyah = widget.initialAyahNumber ?? widget.initialHighlightAyah;
+      if (initial != null && initialAyah != null) {
         final startSurah = initial;
         final targetAyah =
-            widget.initialHighlightAyah!.clamp(1, startSurah.ayahs.length);
+            initialAyah.clamp(1, startSurah.ayahs.length);
         WidgetsBinding.instance.addPostFrameCallback((_) async {
           await _scrollToAyah(startSurah, targetAyah);
-          if (widget.openTafsirOnStart && mounted) {
+          if (widget.openTafsirOnStart &&
+              widget.initialHighlightAyah != null &&
+              mounted) {
             final ayahObj = startSurah.ayahs[targetAyah - 1];
             _showAyahTafsirModal(startSurah, ayahObj);
           }
@@ -1061,13 +1074,25 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     return pages;
   }
 
+  bool _isActiveReadingBox(RenderObject? box) {
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    RenderObject? node = box;
+    while (node != null) {
+      final data = node.parentData;
+      if (data is SliverMultiBoxAdaptorParentData && data.keptAlive) return false;
+      node = node.parent;
+    }
+    return true;
+  }
+
   Future<void> _scrollToAyah(QuranSurah surah, int targetAyah) async {
     if (!mounted) return;
+    final pageMode = _mushafContinuousMode;
     final clamped = targetAyah.clamp(1, surah.ayahs.length);
     final ayahObj = surah.ayahs[clamped - 1];
-    final targetKey = _mushafContinuousMode
-        ? GlobalObjectKey('page_${surah.number}_${ayahObj.page}')
-        : GlobalObjectKey('ayah_${surah.number}_$clamped');
+    final targetKey = pageMode
+        ? _readingItemKey('page_${surah.number}_${ayahObj.page}')
+        : _readingItemKey('ayah_${surah.number}_$clamped');
 
     if (targetKey.currentContext != null) {
       await Scrollable.ensureVisible(
@@ -1082,24 +1107,94 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     if (!_readerScrollController.hasClients) return;
     final pages = _groupPagesForSurah(surah);
     int targetItemIndex = clamped;
-    if (_mushafContinuousMode) {
+    if (pageMode) {
       final pIdx = pages.indexWhere((pg) => pg.any((a) => a.number == clamped));
       targetItemIndex = (pIdx < 0 ? 0 : pIdx) + 1;
     }
-    final approxExtent = _mushafContinuousMode ? 310.0 : 180.0;
-    final maxExtent = _readerScrollController.position.maxScrollExtent;
-    final estOffset = (targetItemIndex * approxExtent).clamp(0.0, maxExtent);
-    _readerScrollController.jumpTo(estOffset);
-
-    await Future<void>.delayed(const Duration(milliseconds: 60));
-    if (!mounted) return;
-    if (targetKey.currentContext != null) {
-      await Scrollable.ensureVisible(
-        targetKey.currentContext!,
-        alignment: 0.14,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
+    final approxExtent = pageMode ? 310.0 : 180.0;
+    double nextOffset = targetItemIndex * approxExtent;
+    double lowerOffset = 0;
+    double? upperOffset;
+    // Verse/page heights vary with the text and accessibility settings. Refine
+    // the jump from mounted items rather than relying on one fixed estimate.
+    // This is bounded and never saves a position or records reading progress.
+    for (var attempt = 0; attempt < 16; attempt++) {
+      if (!mounted || !_readerScrollController.hasClients ||
+          _activeSurah?.number != surah.number ||
+          pageMode != _mushafContinuousMode) {
+        return;
+      }
+      final position = _readerScrollController.position;
+      _readerScrollController.jumpTo(
+        nextOffset.clamp(0.0, position.maxScrollExtent).toDouble(),
       );
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !_readerScrollController.hasClients ||
+          _activeSurah?.number != surah.number ||
+          pageMode != _mushafContinuousMode) {
+        return;
+      }
+      final targetContext = targetKey.currentContext;
+      if (targetContext != null && targetContext.mounted &&
+          _isActiveReadingBox(targetContext.findRenderObject())) {
+        await Scrollable.ensureVisible(
+          targetContext,
+          alignment: 0.14,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        );
+        return;
+      }
+
+      final current = _readerScrollController.position;
+      final storageContext = current.context.storageContext;
+      if (!storageContext.mounted) return;
+      final viewport = storageContext.findRenderObject();
+      final viewportTop = viewport is RenderBox
+          ? viewport.localToGlobal(Offset.zero).dy
+          : 0.0;
+      int? nearestIndex;
+      double nearestTop = 0;
+      double totalHeight = 0;
+      var measuredCount = 0;
+      final itemCount = pageMode ? pages.length : surah.ayahs.length;
+      for (var index = 1; index <= itemCount; index++) {
+        final key = pageMode
+            ? _readingItemKey('page_${surah.number}_${pages[index - 1].first.page}')
+            : _readingItemKey('ayah_${surah.number}_$index');
+        final box = key.currentContext?.findRenderObject();
+        if (box is! RenderBox || !_isActiveReadingBox(box)) continue;
+        totalHeight += box.size.height;
+        measuredCount++;
+        if (nearestIndex == null ||
+            (index - targetItemIndex).abs() <
+                (nearestIndex - targetItemIndex).abs()) {
+          nearestIndex = index;
+          nearestTop = current.pixels +
+              box.localToGlobal(Offset.zero).dy - viewportTop;
+        }
+      }
+      if (nearestIndex == null || measuredCount == 0) return;
+      if (nearestIndex < targetItemIndex) {
+        lowerOffset = current.pixels;
+      } else {
+        upperOffset = current.pixels;
+      }
+      final measuredExtent = totalHeight / measuredCount;
+      final estimate = nearestTop +
+          (targetItemIndex - nearestIndex) * measuredExtent;
+      final lower = lowerOffset.clamp(0.0, current.maxScrollExtent).toDouble();
+      final upper = (upperOffset ?? current.maxScrollExtent)
+          .clamp(lower, current.maxScrollExtent).toDouble();
+      nextOffset = estimate.clamp(lower, upper).toDouble();
+      if ((nextOffset - current.pixels).abs() < 1) {
+        nextOffset = nearestIndex < targetItemIndex
+            ? (current.pixels + current.viewportDimension * .8)
+                .clamp(0.0, current.maxScrollExtent).toDouble()
+            : (current.pixels - current.viewportDimension * .8)
+                .clamp(0.0, current.maxScrollExtent).toDouble();
+      }
     }
   }
 
@@ -1202,6 +1297,21 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                 ],
               ),
             ),
+            if (player.currentAudioId != null && !player.isLoading)
+              IconButton(
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                tooltip: player.isPlaying
+                    ? 'إيقاف التلاوة مؤقتًا'
+                    : 'استئناف التلاوة',
+                icon: Icon(
+                  player.isPlaying
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                  color: accent,
+                  size: 21,
+                ),
+                onPressed: player.togglePlay,
+              ),
             IconButton(
               constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               tooltip: 'الخروج من وضع التركيز',
@@ -2247,7 +2357,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     final lastAyahNum = pageAyahs.last.number;
 
     return _readingSurface(
-      key: GlobalObjectKey('page_${surah.number}_$pageNum'),
+      key: _readingItemKey('page_${surah.number}_$pageNum'),
       palette: palette,
       padding: const EdgeInsets.fromLTRB(20, 17, 20, 18),
       borderColor: accent.withOpacity(.34),
@@ -2327,7 +2437,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     final isHighlighted = _highlightedAyahNumber == ayah.number;
 
     return _readingSurface(
-      key: GlobalObjectKey('ayah_${surah.number}_${ayah.number}'),
+      key: _readingItemKey('ayah_${surah.number}_${ayah.number}'),
       palette: palette,
       onTap: () => _showAyahTafsirModal(surah, ayah),
       borderColor: (isHighlighted || isBookmarked)
@@ -2450,7 +2560,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
 
   void _showAyahTafsirModal(QuranSurah surah, QuranAyah initialAyah) {
     setState(() => _highlightedAyahNumber = initialAyah.number);
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -2458,127 +2568,109 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
         QuranAyah activeAyah = initialAyah;
         TafsirEdition activeEdition = TafsirEdition.muyassar;
 
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            final settings = Provider.of<SettingsProvider>(ctx);
-            final themeOpt =
-                IslamicTheme.getThemeOption(settings.selectedTheme);
-            final palette =
-                themeOpt.resolve(isNight: settings.isNightEffective);
-            final accent = palette.accentColor;
-            final sheetHeight = MediaQuery.sizeOf(ctx).height * .88;
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: StatefulBuilder(
+            builder: (ctx, setSheetState) {
+              final settings = Provider.of<SettingsProvider>(ctx);
+              final themeOpt =
+                  IslamicTheme.getThemeOption(settings.selectedTheme);
+              final palette =
+                  themeOpt.resolve(isNight: settings.isNightEffective);
+              final accent = palette.accentColor;
+              String? loadedTafsir;
 
-            return SafeArea(
-              top: false,
-              child: Container(
-                height: sheetHeight,
-                decoration: BoxDecoration(
-                  color: palette.scaffoldColor,
-                  borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(28)),
-                  border: Border(
-                      top: BorderSide(
-                          color: accent.withOpacity(.7), width: 1.5)),
+              return FirdawsModalSheet(
+                title: 'تفسير سورة ${surah.cleanName}',
+                subtitle:
+                    'الآية ${toArabicIndicDigits(activeAyah.number)} • الجزء ${toArabicIndicDigits(activeAyah.juz)} • الصفحة ${toArabicIndicDigits(activeAyah.page)}',
+                onClose: () => Navigator.of(ctx).pop(),
+                footer: SafeArea(
+                  top: false,
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      final copyText = loadedTafsir ??
+                          'التفسير الميسر غير متوفر حالياً لهذه الآية.';
+                      Clipboard.setData(ClipboardData(
+                        text:
+                            '﴿${activeAyah.text}﴾ [${surah.cleanName}: ${activeAyah.number}]\n\n${activeEdition.title}:\n$copyText',
+                      ));
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        SnackBar(
+                          backgroundColor: palette.cardColor,
+                          content: Text(
+                            'تم نسخ الآية والتفسير ✓',
+                            style: TextStyle(color: palette.textPrimary),
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_rounded),
+                    label: const Text('نسخ الآية والتفسير'),
+                  ),
                 ),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const SizedBox(height: 12),
-                    Container(
-                        width: 42,
-                        height: 4,
-                        decoration: BoxDecoration(
-                            color: palette.dividerColor,
-                            borderRadius: BorderRadius.circular(8))),
-                    Padding(
-                      padding:
-                          const EdgeInsetsDirectional.fromSTEB(16, 12, 12, 6),
-                      child: Row(children: [
-                        FirdawsBrandLogo(
-                            size: 34,
-                            borderColor: accent,
-                            borderWidth: 1.2,
-                            fallbackIcon: Icons.menu_book_rounded),
-                        const SizedBox(width: 10),
+                    Row(
+                      children: [
                         Expanded(
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('تفسير سورة ${surah.cleanName}',
-                                    softWrap: true,
-                                    style: TextStyle(
-                                        color: palette.textPrimary,
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.bold)),
-                                Text(
-                                    'الآية ${toArabicIndicDigits(activeAyah.number)} • الجزء ${toArabicIndicDigits(activeAyah.juz)} • الصفحة ${toArabicIndicDigits(activeAyah.page)}',
-                                    softWrap: true,
-                                    style: TextStyle(
-                                        color: palette.textSecondary,
-                                        fontSize: 12)),
-                              ]),
+                          child: OutlinedButton.icon(
+                            onPressed: activeAyah.number <= 1
+                                ? null
+                                : () {
+                                    final prev =
+                                        surah.ayahs[activeAyah.number - 2];
+                                    setSheetState(() => activeAyah = prev);
+                                    setState(() =>
+                                        _highlightedAyahNumber = prev.number);
+                                  },
+                            icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                            label: const Text('الآية السابقة'),
+                          ),
                         ),
-                        IconButton(
-                            tooltip: 'إغلاق',
-                            icon: Icon(Icons.close_rounded,
-                                color: palette.textSecondary),
-                            onPressed: () => Navigator.of(ctx).pop()),
-                      ]),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(children: [
-                        Expanded(
-                            child: OutlinedButton.icon(
-                          onPressed: activeAyah.number <= 1
-                              ? null
-                              : () {
-                                  final prev =
-                                      surah.ayahs[activeAyah.number - 2];
-                                  setSheetState(() => activeAyah = prev);
-                                  setState(() =>
-                                      _highlightedAyahNumber = prev.number);
-                                },
-                          icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                          label: const Text('الآية السابقة'),
-                        )),
                         const SizedBox(width: 8),
                         Expanded(
-                            child: OutlinedButton.icon(
-                          onPressed: activeAyah.number >= surah.ayahs.length
-                              ? null
-                              : () {
-                                  final next = surah.ayahs[activeAyah.number];
-                                  setSheetState(() => activeAyah = next);
-                                  setState(() =>
-                                      _highlightedAyahNumber = next.number);
-                                },
-                          icon:
-                              const Icon(Icons.arrow_forward_rounded, size: 18),
-                          label: const Text('الآية التالية'),
-                        )),
-                      ]),
+                          child: OutlinedButton.icon(
+                            onPressed: activeAyah.number >= surah.ayahs.length
+                                ? null
+                                : () {
+                                    final next = surah.ayahs[activeAyah.number];
+                                    setSheetState(() => activeAyah = next);
+                                    setState(() =>
+                                        _highlightedAyahNumber = next.number);
+                                  },
+                            icon: const Icon(Icons.arrow_forward_rounded,
+                                size: 18),
+                            label: const Text('الآية التالية'),
+                          ),
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: 8),
                     SizedBox(
                       height: 48,
                       child: ListView(
                         scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
                         children: [
                           for (final ed in TafsirEdition.values)
                             Padding(
-                              padding: const EdgeInsetsDirectional.only(end: 7),
+                              padding:
+                                  const EdgeInsetsDirectional.only(end: 7),
                               child: ChoiceChip(
                                 label: Text('${ed.title} • ${ed.badge}'),
                                 selected: activeEdition == ed,
                                 selectedColor: accent,
                                 backgroundColor: palette.cardColor,
                                 labelStyle: TextStyle(
-                                    color: activeEdition == ed
-                                        ? palette.onAccentColor
-                                        : palette.textPrimary,
-                                    fontWeight: activeEdition == ed
-                                        ? FontWeight.bold
-                                        : FontWeight.normal),
+                                  color: activeEdition == ed
+                                      ? palette.onAccentColor
+                                      : palette.textPrimary,
+                                  fontWeight: activeEdition == ed
+                                      ? FontWeight.bold
+                                      : FontWeight.normal,
+                                ),
                                 onSelected: (_) =>
                                     setSheetState(() => activeEdition = ed),
                               ),
@@ -2586,128 +2678,133 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                         ],
                       ),
                     ),
-                    Divider(color: palette.dividerColor, height: 1),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _readingSurface(
-                              palette: palette,
-                              borderColor: accent.withOpacity(.42),
-                              child: SelectableText(
-                                '${activeAyah.text} ﴿${toArabicIndicDigits(activeAyah.number)}﴾',
-                                textAlign: TextAlign.center,
-                                textDirection: TextDirection.rtl,
-                                style: TextStyle(
-                                    fontFamily: _useTraditionalMushafFont
-                                        ? 'Amiri'
-                                        : settings.selectedFont,
-                                    fontSize: 23,
-                                    height: 1.9,
-                                    color: palette.textPrimary,
-                                    fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            FutureBuilder<String>(
-                              future: TafsirRepository.getTafsir(
-                                  surah: surah.number,
-                                  ayah: activeAyah.number,
-                                  edition: activeEdition),
-                              builder: (_, snap) {
-                                if (snap.connectionState ==
-                                    ConnectionState.waiting) {
-                                  return _readingSurface(
-                                    palette: palette,
-                                    child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          CircularProgressIndicator(
-                                              color: accent),
-                                          const SizedBox(height: 12),
-                                          Text('جارٍ تحميل التفسير…',
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(
-                                                  color:
-                                                      palette.textSecondary)),
-                                        ]),
-                                  );
-                                }
-                                if (snap.hasError) {
-                                  return _readingSurface(
-                                    palette: palette,
-                                    child: Text(
-                                        'تعذّر تحميل التفسير لهذه الآية.',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                            color: palette.textSecondary,
-                                            height: 1.5)),
-                                  );
-                                }
-                                final text = snap.data ??
-                                    'التفسير الميسر غير متوفر حالياً لهذه الآية.';
-                                return _readingSurface(
-                                  palette: palette,
-                                  borderColor: palette.dividerColor,
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      Row(children: [
-                                        Expanded(
-                                            child: Text(activeEdition.title,
-                                                softWrap: true,
-                                                style: TextStyle(
-                                                    color: accent,
-                                                    fontSize: 15,
-                                                    fontWeight:
-                                                        FontWeight.bold))),
-                                        IconButton(
-                                          tooltip: 'نسخ الآية والتفسير',
-                                          constraints: const BoxConstraints(
-                                              minWidth: 44, minHeight: 44),
-                                          icon: Icon(Icons.copy_rounded,
-                                              color: palette.textSecondary),
-                                          onPressed: () {
-                                            Clipboard.setData(ClipboardData(
-                                                text:
-                                                    '﴿${activeAyah.text}﴾ [${surah.cleanName}: ${activeAyah.number}]\n\n${activeEdition.title}:\n$text'));
-                                            ScaffoldMessenger.of(ctx)
-                                                .showSnackBar(SnackBar(
-                                              backgroundColor:
-                                                  palette.cardColor,
-                                              content: Text(
-                                                  'تم نسخ الآية والتفسير ✓',
-                                                  style: TextStyle(
-                                                      color:
-                                                          palette.textPrimary)),
-                                            ));
-                                          },
-                                        ),
-                                      ]),
-                                      const SizedBox(height: 8),
-                                      SelectableText(text,
-                                          textDirection: TextDirection.rtl,
-                                          style: TextStyle(
-                                              color: palette.textPrimary,
-                                              fontSize: 16,
-                                              height: 1.8)),
-                                    ],
-                                  ),
-                                );
-                              },
-                            ),
-                          ],
+                    Divider(color: palette.dividerColor, height: 18),
+                    _readingSurface(
+                      palette: palette,
+                      borderColor: accent.withOpacity(.42),
+                      child: SelectableText(
+                        '${activeAyah.text} ﴿${toArabicIndicDigits(activeAyah.number)}﴾',
+                        textAlign: TextAlign.center,
+                        textDirection: TextDirection.rtl,
+                        style: TextStyle(
+                          fontFamily:
+                              _useTraditionalMushafFont ? 'Amiri' : settings.selectedFont,
+                          fontSize: 23,
+                          height: 1.9,
+                          color: palette.textPrimary,
+                          fontWeight: FontWeight.bold,
                         ),
                       ),
                     ),
+                    const SizedBox(height: 2),
+                    FutureBuilder<String>(
+                      future: TafsirRepository.getTafsir(
+                        surah: surah.number,
+                        ayah: activeAyah.number,
+                        edition: activeEdition,
+                      ),
+                      builder: (_, snap) {
+                        if (snap.connectionState == ConnectionState.waiting) {
+                          return _readingSurface(
+                            palette: palette,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                CircularProgressIndicator(color: accent),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'جارٍ تحميل التفسير…',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: palette.textSecondary),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+                        if (snap.hasError) {
+                          return _readingSurface(
+                            palette: palette,
+                            child: Text(
+                              'تعذّر تحميل التفسير لهذه الآية.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                height: 1.5,
+                              ),
+                            ),
+                          );
+                        }
+                        final text = snap.data ??
+                            'التفسير الميسر غير متوفر حالياً لهذه الآية.';
+                        loadedTafsir = text;
+                        return _readingSurface(
+                          palette: palette,
+                          borderColor: palette.dividerColor,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      activeEdition.title,
+                                      softWrap: true,
+                                      style: TextStyle(
+                                        color: accent,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'نسخ الآية والتفسير',
+                                    constraints: const BoxConstraints(
+                                      minWidth: 44,
+                                      minHeight: 44,
+                                    ),
+                                    icon: Icon(
+                                      Icons.copy_rounded,
+                                      color: palette.textSecondary,
+                                    ),
+                                    onPressed: () {
+                                      Clipboard.setData(ClipboardData(
+                                        text:
+                                            '﴿${activeAyah.text}﴾ [${surah.cleanName}: ${activeAyah.number}]\n\n${activeEdition.title}:\n$text',
+                                      ));
+                                      ScaffoldMessenger.of(ctx).showSnackBar(
+                                        SnackBar(
+                                          backgroundColor: palette.cardColor,
+                                          content: Text(
+                                            'تم نسخ الآية والتفسير ✓',
+                                            style: TextStyle(
+                                                color: palette.textPrimary),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              SelectableText(
+                                text,
+                                textDirection: TextDirection.rtl,
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 16,
+                                  height: 1.8,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         );
       },
     );
