@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../../../providers/data_saver_provider.dart';
 import 'arena_ui_image_cache.dart';
 
 /// Original props authored for play, not images borrowed from the theme gallery.
@@ -67,7 +68,8 @@ class ArenaGameObject extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final image = asset.startsWith('/manus-storage/')
+    final image = asset.startsWith('/manus-storage/') &&
+            !DataSaverProvider.isEnabledFor(context)
         ? Image.network(asset,
             width: size,
             height: size,

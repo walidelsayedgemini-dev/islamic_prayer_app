@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../providers/data_saver_provider.dart';
 import '../theme/islamic_theme.dart';
 
 /// Scenic interludes stay visually rich while reading surfaces remain opaque.
@@ -44,7 +45,11 @@ class NatureSceneryStrip extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           ExcludeSemantics(
-            child: _natureSceneryImage(asset, scheme),
+            child: _natureSceneryImage(
+              asset,
+              scheme,
+              DataSaverProvider.isEnabledFor(context),
+            ),
           ),
           DecoratedBox(
             decoration: BoxDecoration(
@@ -106,12 +111,16 @@ class NatureSceneryStrip extends StatelessWidget {
   }
 }
 
-Widget _natureSceneryImage(String path, ColorScheme scheme) {
+Widget _natureSceneryImage(
+  String path,
+  ColorScheme scheme,
+  bool dataSaverEnabled,
+) {
   final fallback = ColoredBox(
     color: scheme.primaryContainer,
     child: BotanicalBackdrop(color: scheme.primary),
   );
-  if (path.startsWith('/manus-storage/')) {
+  if (path.startsWith('/manus-storage/') && !dataSaverEnabled) {
     return Image.network(
       path,
       fit: BoxFit.cover,

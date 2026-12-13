@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/font_catalog.dart';
 import '../models/theme_favorites_store.dart';
+import '../providers/data_saver_provider.dart';
 import '../providers/settings_provider.dart';
 import '../theme/islamic_theme.dart';
 import 'firdaws_3d_ui.dart';
@@ -20,6 +21,7 @@ Widget _themeArtwork({
   required ThemePalette palette,
   required IconData fallbackIcon,
   required int cacheWidth,
+  required bool dataSaverEnabled,
 }) {
   Widget fallback({bool loading = false}) => Stack(
         fit: StackFit.expand,
@@ -58,7 +60,7 @@ Widget _themeArtwork({
         ],
       );
 
-  if (imageAsset.startsWith('/manus-storage/')) {
+  if (imageAsset.startsWith('/manus-storage/') && !dataSaverEnabled) {
     return Image.network(
       imageAsset,
       fit: BoxFit.cover,
@@ -158,6 +160,7 @@ class UnifiedThemePillButton extends StatelessWidget {
                     palette: palette,
                     fallbackIcon: theme.icon,
                     cacheWidth: 360,
+                    dataSaverEnabled: DataSaverProvider.isEnabledFor(context),
                   ),
                 ),
               ),
@@ -991,6 +994,8 @@ class _ThemeHubSheetState extends State<ThemeHubSheet> {
                       palette: palette,
                       fallbackIcon: theme.icon,
                       cacheWidth: 1000,
+                      dataSaverEnabled:
+                          DataSaverProvider.isEnabledFor(dialogContext),
                     ),
                   ),
                 ),
@@ -1323,6 +1328,7 @@ class _ThemeGalleryCard extends StatelessWidget {
                       palette: itemPalette,
                       fallbackIcon: theme.icon,
                       cacheWidth: 760,
+                      dataSaverEnabled: DataSaverProvider.isEnabledFor(context),
                     ),
                     Align(
                       alignment: Alignment.bottomCenter,

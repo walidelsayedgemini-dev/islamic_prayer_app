@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import '../../../providers/data_saver_provider.dart';
 
 import '../../../models/arena_game_models.dart';
 import '../../../theme/islamic_theme.dart';
@@ -259,7 +260,8 @@ class Arena4KBackdropPreview extends StatelessWidget {
               ),
             ],
           );
-    final image = assetPath.startsWith('/manus-storage/')
+    final image = assetPath.startsWith('/manus-storage/') &&
+            !DataSaverProvider.isEnabledFor(context)
         ? Image.network(
             assetPath,
             fit: BoxFit.cover,

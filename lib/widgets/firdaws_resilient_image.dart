@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:provider/provider.dart';
 import '../models/backgrounds_500_catalog.dart';
+import '../providers/data_saver_provider.dart';
 import '../theme/firdaws_design.dart';
 
 /// خدمة تخزين الصور فائقة الدقة 4K في قرص الجهاز مع عرض فوري للصور المحلية الاحتياطية أثناء التحميل أو دون نت
@@ -210,6 +212,7 @@ class _FirdawsResilientImageState extends State<FirdawsResilientImage> {
   void _prepareDiskCache() {
     final url = widget.networkUrl?.trim();
     if (url == null || url.isEmpty || kIsWeb) return;
+    if (DataSaverProvider.shouldSuppressAutomaticRemoteMedia(url)) return;
     final syncFile = Firdaws4KCacheService.instance.cachedFileSync(url);
     if (syncFile != null) {
       _diskFile = syncFile;
@@ -242,9 +245,13 @@ class _FirdawsResilientImageState extends State<FirdawsResilientImage> {
   Widget build(BuildContext context) {
     final url = widget.networkUrl?.trim();
     final decodeSize = _decodeSize(context);
+    final dataSaverEnabled =
+        Provider.of<DataSaverProvider?>(context)?.isEnabled ??
+            DataSaverProvider.isEnabledGlobally;
     final skipNet = url != null &&
         url.isNotEmpty &&
-        Firdaws4KCacheService.instance.shouldSkipNetworkFetch(url);
+        (dataSaverEnabled ||
+            Firdaws4KCacheService.instance.shouldSkipNetworkFetch(url));
     Widget media;
 
     if (!kIsWeb && _diskFile != null) {

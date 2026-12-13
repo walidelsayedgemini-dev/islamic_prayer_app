@@ -10,6 +10,7 @@ import '../models/prayer_alarm_preference.dart';
 import '../models/prayer_model.dart';
 import '../models/saved_prayer_location.dart';
 import '../providers/arena_experience_provider.dart';
+import '../providers/data_saver_provider.dart';
 import '../providers/firdaws_user_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/reminder_preferences_provider.dart';
@@ -807,7 +808,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
 
-    if (path.startsWith('/manus-storage/')) {
+    if (path.startsWith('/manus-storage/') &&
+        !DataSaverProvider.isEnabledFor(context)) {
       return Image.network(
         path,
         fit: BoxFit.cover,

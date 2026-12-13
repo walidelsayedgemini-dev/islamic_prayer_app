@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../models/arena_game_models.dart';
 import '../models/arena_games_catalog.dart';
 import '../models/events_missions_catalog.dart';
+import '../providers/data_saver_provider.dart';
 import '../providers/hasanat_provider.dart';
 import '../services/arena_library_store.dart';
 import '../widgets/calm_ui.dart';
@@ -1293,7 +1294,8 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
       cacheWidth: 1000,
       errorBuilder: (_, __, ___) => gradientFallback,
     );
-    final image = path.startsWith('/manus-storage/')
+    final image = path.startsWith('/manus-storage/') &&
+            !DataSaverProvider.isEnabledFor(context)
         ? Image.network(
             path,
             fit: BoxFit.cover,

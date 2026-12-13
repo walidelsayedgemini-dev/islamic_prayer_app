@@ -14,6 +14,7 @@ import 'providers/hoor_companion_provider.dart';
 import 'providers/jannati_provider.dart';
 import 'providers/family_challenge_provider.dart';
 import 'providers/hasanat_provider.dart';
+import 'providers/data_saver_provider.dart';
 import 'models/events_missions_catalog.dart';
 import 'models/prayer_alarm_preference.dart';
 import 'models/prayer_model.dart';
@@ -76,6 +77,10 @@ Future<void> main() async {
   final gameJourneyProvider = GameJourneyProvider();
   final arenaExperienceProvider = ArenaExperienceProvider();
   final hasanatProvider = HasanatProvider();
+  final dataSaverProvider = DataSaverProvider();
+  // Restore this small gate before the first frame so optional remote art
+  // cannot create providers while the preference is still loading.
+  await dataSaverProvider.init();
 
   // تشغيل التطبيق فوراً دون انتظار عمليات الحساسات أو التنبيهات
   runApp(
@@ -99,6 +104,9 @@ Future<void> main() async {
         ChangeNotifierProvider<ArenaExperienceProvider>.value(
             value: arenaExperienceProvider),
         ChangeNotifierProvider<HasanatProvider>.value(value: hasanatProvider),
+        ChangeNotifierProvider<DataSaverProvider>.value(
+          value: dataSaverProvider,
+        ),
       ],
       child: const IslamicPrayerApp(),
     ),
