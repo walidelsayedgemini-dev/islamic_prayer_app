@@ -2,6 +2,22 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+class AudioDownloadProgress {
+  final int receivedBytes;
+  final int? totalBytes;
+
+  const AudioDownloadProgress({
+    required this.receivedBytes,
+    required this.totalBytes,
+  });
+
+  double? get ratio {
+    final total = totalBytes;
+    if (total == null || total <= 0) return null;
+    return (receivedBytes / total).clamp(0.0, 1.0);
+  }
+}
+
 class AudioCacheHelper {
   static bool get supportsOfflineFileCache => true;
 
@@ -11,7 +27,8 @@ class AudioCacheHelper {
 
   static Future<Directory> _getCacheDir() async {
     final baseDir = await getApplicationDocumentsDirectory();
-    final cacheDir = Directory('${baseDir.path}${Platform.pathSeparator}audio_cache');
+    final cacheDir =
+        Directory('${baseDir.path}${Platform.pathSeparator}audio_cache');
     if (!await cacheDir.exists()) {
       await cacheDir.create(recursive: true);
     }
@@ -21,7 +38,8 @@ class AudioCacheHelper {
   static Future<String?> getExistingFilePath(String trackKey) async {
     try {
       final dir = await _getCacheDir();
-      final file = File('${dir.path}${Platform.pathSeparator}${_sanitizeKey(trackKey)}.mp3');
+      final file = File(
+          '${dir.path}${Platform.pathSeparator}${_sanitizeKey(trackKey)}.mp3');
       if (await file.exists() && await file.length() > 10240) {
         return file.path;
       }
@@ -45,20 +63,32 @@ class AudioCacheHelper {
     return keys;
   }
 
+  static Future<int?> getCachedTrackBytes(String trackKey) async {
+    try {
+      final dir = await _getCacheDir();
+      final file = File(
+          '${dir.path}${Platform.pathSeparator}${_sanitizeKey(trackKey)}.mp3');
+      if (await file.exists()) return await file.length();
+    } catch (_) {}
+    return null;
+  }
+
   static Future<String?> downloadTrack(
     String trackKey,
     String url, {
-    void Function(double progress)? onProgress,
+    void Function(AudioDownloadProgress progress)? onProgress,
   }) async {
     final client = http.Client();
     try {
       final dir = await _getCacheDir();
-      final finalPath = '${dir.path}${Platform.pathSeparator}${_sanitizeKey(trackKey)}.mp3';
+      final finalPath =
+          '${dir.path}${Platform.pathSeparator}${_sanitizeKey(trackKey)}.mp3';
       final tempFile = File('$finalPath.part');
 
       final request = http.Request('GET', Uri.parse(url));
       request.headers['User-Agent'] = 'AlFirdawsIslamicApp/1.0';
-      final response = await client.send(request).timeout(const Duration(seconds: 45));
+      final response =
+          await client.send(request).timeout(const Duration(seconds: 45));
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException('HTTP ${response.statusCode}');
@@ -71,9 +101,10 @@ class AudioCacheHelper {
       await for (final chunk in response.stream) {
         sink.add(chunk);
         receivedBytes += chunk.length;
-        if (totalBytes > 0 && onProgress != null) {
-          onProgress((receivedBytes / totalBytes).clamp(0.0, 1.0));
-        }
+        onProgress?.call(AudioDownloadProgress(
+          receivedBytes: receivedBytes,
+          totalBytes: totalBytes > 0 ? totalBytes : null,
+        ));
       }
 
       await sink.flush();
@@ -89,7 +120,10 @@ class AudioCacheHelper {
         await targetFile.delete();
       }
       await tempFile.rename(finalPath);
-      onProgress?.call(1.0);
+      onProgress?.call(AudioDownloadProgress(
+        receivedBytes: await targetFile.length(),
+        totalBytes: totalBytes > 0 ? totalBytes : null,
+      ));
       return finalPath;
     } finally {
       client.close();
@@ -99,7 +133,8 @@ class AudioCacheHelper {
   static Future<void> deleteCachedTrack(String trackKey) async {
     try {
       final dir = await _getCacheDir();
-      final file = File('${dir.path}${Platform.pathSeparator}${_sanitizeKey(trackKey)}.mp3');
+      final file = File(
+          '${dir.path}${Platform.pathSeparator}${_sanitizeKey(trackKey)}.mp3');
       if (await file.exists()) {
         await file.delete();
       }

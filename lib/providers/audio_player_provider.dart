@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import '../models/islamic_audio_data.dart';
+import '../services/web_update_audio_bridge.dart';
 import '../utils/audio_cache_helper.dart';
 
 enum AudioCategory {
@@ -10,7 +11,65 @@ enum AudioCategory {
   ibtihalat,
 }
 
+enum AudioDownloadStatus {
+  queued,
+  downloading,
+  complete,
+  failed,
+}
+
+class AudioDownloadState {
+  final AudioDownloadStatus status;
+  final double? progress;
+  final int receivedBytes;
+  final int? totalBytes;
+  final String? errorMessage;
+
+  const AudioDownloadState({
+    required this.status,
+    this.progress,
+    this.receivedBytes = 0,
+    this.totalBytes,
+    this.errorMessage,
+  });
+
+  bool get hasKnownSize => totalBytes != null && totalBytes! > 0;
+
+  AudioDownloadState copyWith({
+    AudioDownloadStatus? status,
+    double? progress,
+    int? receivedBytes,
+    int? totalBytes,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return AudioDownloadState(
+      status: status ?? this.status,
+      progress: progress ?? this.progress,
+      receivedBytes: receivedBytes ?? this.receivedBytes,
+      totalBytes: totalBytes ?? this.totalBytes,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
+typedef AudioTrackDownloader = Future<String?> Function(
+  String cacheKey,
+  String url, {
+  void Function(AudioDownloadProgress progress)? onProgress,
+});
+
 class AudioPlayerProvider extends ChangeNotifier {
+  AudioPlayerProvider({AudioTrackDownloader? downloadTrack})
+      : _downloadTrack = downloadTrack ?? AudioCacheHelper.downloadTrack {
+    WebUpdateAudioBridge.register();
+    if (!kIsWeb && AudioCacheHelper.supportsOfflineFileCache) {
+      unawaited(refreshDownloadedKeys());
+    }
+  }
+
+  final AudioTrackDownloader _downloadTrack;
+
   AudioPlayer? _player;
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<Duration>? _durSub;
@@ -39,7 +98,9 @@ class AudioPlayerProvider extends ChangeNotifier {
   int _playRequestToken = 0;
 
   final Set<String> _downloadedKeys = <String>{};
-  final Map<String, double> _downloadingProgress = <String, double>{};
+  final Map<String, AudioDownloadState> _downloadStates =
+      <String, AudioDownloadState>{};
+  final Map<String, String> _downloadUrls = <String, String>{};
   Future<void> Function()? _replayLastTrack;
 
   bool _isBatchDownloading = false;
@@ -47,12 +108,6 @@ class AudioPlayerProvider extends ChangeNotifier {
   int _batchCompleted = 0;
   int _batchTotal = 0;
   int? _batchCurrentSurah;
-
-  AudioPlayerProvider() {
-    if (!kIsWeb && AudioCacheHelper.supportsOfflineFileCache) {
-      unawaited(refreshDownloadedKeys());
-    }
-  }
 
   bool get isPlaying => _isPlaying;
   bool get isLoading => _isLoading;
@@ -76,16 +131,20 @@ class AudioPlayerProvider extends ChangeNotifier {
 
   double get progressRatio {
     if (_duration.inMilliseconds <= 0) return 0.0;
-    return (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0);
+    return (_position.inMilliseconds / _duration.inMilliseconds)
+        .clamp(0.0, 1.0);
   }
 
   bool isTrackDownloaded(String cacheKey) => _downloadedKeys.contains(cacheKey);
 
   bool isSurahOfflineReady(int surahNumber) {
-    if (IslamicAudioLibrary.getBundledSurahAsset(_selectedReciter.id, surahNumber) != null) {
+    if (IslamicAudioLibrary.getBundledSurahAsset(
+            _selectedReciter.id, surahNumber) !=
+        null) {
       return true;
     }
-    final key = IslamicAudioLibrary.surahCacheKey(_selectedReciter.id, surahNumber);
+    final key =
+        IslamicAudioLibrary.surahCacheKey(_selectedReciter.id, surahNumber);
     return _downloadedKeys.contains(key);
   }
 
@@ -94,7 +153,24 @@ class AudioPlayerProvider extends ChangeNotifier {
     return _downloadedKeys.contains(id);
   }
 
-  double? downloadProgressFor(String cacheKey) => _downloadingProgress[cacheKey];
+  AudioDownloadState? downloadStateFor(String cacheKey) =>
+      _downloadStates[cacheKey];
+
+  double? downloadProgressFor(String cacheKey) {
+    final state = _downloadStates[cacheKey];
+    if (state == null ||
+        (state.status != AudioDownloadStatus.queued &&
+            state.status != AudioDownloadStatus.downloading)) {
+      return null;
+    }
+    return state.progress;
+  }
+
+  String? downloadFailureFor(String cacheKey) =>
+      _downloadStates[cacheKey]?.errorMessage;
+
+  int? downloadedBytesFor(String cacheKey) =>
+      _downloadStates[cacheKey]?.receivedBytes;
 
   Future<void> refreshDownloadedKeys() async {
     try {
@@ -102,6 +178,12 @@ class AudioPlayerProvider extends ChangeNotifier {
       _downloadedKeys
         ..clear()
         ..addAll(keys);
+      for (final key in keys) {
+        _downloadStates.putIfAbsent(
+          key,
+          () => const AudioDownloadState(status: AudioDownloadStatus.complete),
+        );
+      }
       notifyListeners();
     } catch (_) {}
   }
@@ -135,11 +217,13 @@ class AudioPlayerProvider extends ChangeNotifier {
             _errorMessage = null;
           }
           _isPlaying = playingNow;
+          WebUpdateAudioBridge.setAudioPlaying(_isPlaying);
           notifyListeners();
         });
         _completeSub = _player!.onPlayerComplete.listen((_) {
           if (!_isLooping) {
             _isPlaying = false;
+            WebUpdateAudioBridge.setAudioPlaying(false);
             _position = _duration;
             notifyListeners();
           }
@@ -170,9 +254,12 @@ class AudioPlayerProvider extends ChangeNotifier {
     _currentSubTitle =
         "${_selectedReciter.name} • ${surah.isMakki ? 'مكية' : 'مدنية'} (${surah.versesCount} آية)";
 
-    final cacheKey = IslamicAudioLibrary.surahCacheKey(_selectedReciter.id, surah.number);
-    final localAsset = IslamicAudioLibrary.getBundledSurahAsset(_selectedReciter.id, surah.number);
-    final streamUrl = IslamicAudioLibrary.getSurahUrl(_selectedReciter.id, surah.number);
+    final cacheKey =
+        IslamicAudioLibrary.surahCacheKey(_selectedReciter.id, surah.number);
+    final localAsset = IslamicAudioLibrary.getBundledSurahAsset(
+        _selectedReciter.id, surah.number);
+    final streamUrl =
+        IslamicAudioLibrary.getSurahUrl(_selectedReciter.id, surah.number);
     final estDur = _parseDuration(surah.defaultDuration);
 
     _replayLastTrack = () => playSurah(surah);
@@ -245,17 +332,20 @@ class AudioPlayerProvider extends ChangeNotifier {
     if (player == null) {
       _isLoading = false;
       _errorMessage = "مشغل الصوت غير متاح في بيئة الاختبار الحالية";
+      WebUpdateAudioBridge.setAudioPlaying(false);
       notifyListeners();
       return;
     }
 
     try {
       await player.stop();
-      await player.setReleaseMode(_isLooping ? ReleaseMode.loop : ReleaseMode.release);
+      await player
+          .setReleaseMode(_isLooping ? ReleaseMode.loop : ReleaseMode.release);
 
       if (token != _playRequestToken) return;
 
-      final cachedFilePath = await AudioCacheHelper.getExistingFilePath(cacheKey);
+      final cachedFilePath =
+          await AudioCacheHelper.getExistingFilePath(cacheKey);
       if (token != _playRequestToken) return;
 
       if (cachedFilePath != null) {
@@ -265,6 +355,7 @@ class AudioPlayerProvider extends ChangeNotifier {
         _hasLoadedSource = true;
         _isLoading = false;
         _isPlaying = true;
+        WebUpdateAudioBridge.setAudioPlaying(true);
         notifyListeners();
         return;
       }
@@ -277,6 +368,7 @@ class AudioPlayerProvider extends ChangeNotifier {
           _hasLoadedSource = true;
           _isLoading = false;
           _isPlaying = true;
+          WebUpdateAudioBridge.setAudioPlaying(true);
           notifyListeners();
           return;
         } catch (assetErr) {
@@ -290,12 +382,14 @@ class AudioPlayerProvider extends ChangeNotifier {
       _hasLoadedSource = true;
       _isLoading = false;
       _isPlaying = true;
+      WebUpdateAudioBridge.setAudioPlaying(true);
       notifyListeners();
     } catch (e) {
       if (token != _playRequestToken) return;
       debugPrint('Audio playback error ($streamUrl): $e');
       _isLoading = false;
       _isPlaying = false;
+      WebUpdateAudioBridge.setAudioPlaying(false);
       _hasLoadedSource = false;
       _errorMessage =
           "تعذر تشغيل الصوت حالياً — تأكد من اتصال الإنترنت أو حمّل المقطع للاستماع بدون نت.";
@@ -309,45 +403,94 @@ class AudioPlayerProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    if (_downloadingProgress.containsKey(cacheKey)) {
+    final current = _downloadStates[cacheKey];
+    if (current?.status == AudioDownloadStatus.queued ||
+        current?.status == AudioDownloadStatus.downloading) {
       return false;
     }
 
-    _downloadingProgress[cacheKey] = 0.01;
+    _downloadUrls[cacheKey] = url;
+    _downloadStates[cacheKey] = const AudioDownloadState(
+      status: AudioDownloadStatus.queued,
+    );
     _errorMessage = null;
     notifyListeners();
 
     DateTime lastEmit = DateTime.now();
+    var receivedBytes = 0;
+    int? totalBytes;
+    double? progress;
     try {
-      final path = await AudioCacheHelper.downloadTrack(
+      // Yield once so callers can observe the real accepted/queued state.
+      await Future<void>.value();
+      _downloadStates[cacheKey] = const AudioDownloadState(
+        status: AudioDownloadStatus.downloading,
+      );
+      notifyListeners();
+
+      final path = await _downloadTrack(
         cacheKey,
         url,
-        onProgress: (p) {
+        onProgress: (downloadProgress) {
+          receivedBytes = downloadProgress.receivedBytes;
+          totalBytes = downloadProgress.totalBytes;
+          progress = downloadProgress.ratio;
           final now = DateTime.now();
-          if (now.difference(lastEmit).inMilliseconds >= 120 || p >= 0.99) {
+          if (now.difference(lastEmit).inMilliseconds >= 120 ||
+              progress == 1.0) {
             lastEmit = now;
-            _downloadingProgress[cacheKey] = p.clamp(0.02, 1.0);
+            _downloadStates[cacheKey] = AudioDownloadState(
+              status: AudioDownloadStatus.downloading,
+              progress: progress,
+              receivedBytes: receivedBytes,
+              totalBytes: totalBytes,
+            );
             notifyListeners();
           }
         },
       );
-      _downloadingProgress.remove(cacheKey);
       if (path != null) {
         _downloadedKeys.add(cacheKey);
+        _downloadStates[cacheKey] = AudioDownloadState(
+          status: AudioDownloadStatus.complete,
+          progress: 1.0,
+          receivedBytes: receivedBytes,
+          totalBytes: totalBytes,
+        );
         if (_currentCacheKey == cacheKey) {
           _isOfflineSource = true;
         }
         notifyListeners();
         return true;
       }
+      _downloadStates[cacheKey] = AudioDownloadState(
+        status: AudioDownloadStatus.failed,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        errorMessage: 'لم يُنشأ ملف صالح للتحميل.',
+      );
+      notifyListeners();
       return false;
     } catch (e) {
       debugPrint('Offline download error ($cacheKey): $e');
-      _downloadingProgress.remove(cacheKey);
+      _downloadStates[cacheKey] = AudioDownloadState(
+        status: AudioDownloadStatus.failed,
+        progress: progress,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        errorMessage:
+            'تعذر التحميل: ${e.toString().replaceFirst('Exception: ', '')}',
+      );
       _errorMessage = "فشل تحميل المقطع للاستماع بدون إنترنت — حاول مرة أخرى.";
       notifyListeners();
       return false;
     }
+  }
+
+  Future<bool> retryDownload(String cacheKey) {
+    final url = _downloadUrls[cacheKey];
+    if (url == null || url.isEmpty) return Future<bool>.value(false);
+    return downloadTrackForOffline(cacheKey, url);
   }
 
   /// تحميل دفعة سور متتابعة للاستماع بدون إنترنت دون تضخيم حجم التطبيق الأساسي
@@ -407,6 +550,8 @@ class AudioPlayerProvider extends ChangeNotifier {
   Future<void> deleteCachedTrack(String cacheKey) async {
     await AudioCacheHelper.deleteCachedTrack(cacheKey);
     _downloadedKeys.remove(cacheKey);
+    _downloadStates.remove(cacheKey);
+    _downloadUrls.remove(cacheKey);
     if (_currentCacheKey == cacheKey) {
       _isOfflineSource = false;
     }
@@ -416,6 +561,8 @@ class AudioPlayerProvider extends ChangeNotifier {
   Future<void> clearAllOfflineCache() async {
     await AudioCacheHelper.clearAllCache();
     _downloadedKeys.clear();
+    _downloadStates.clear();
+    _downloadUrls.clear();
     _isOfflineSource = false;
     notifyListeners();
   }
@@ -438,6 +585,7 @@ class AudioPlayerProvider extends ChangeNotifier {
       if (_hasLoadedSource && _position < _duration) {
         await player.resume();
         _isPlaying = true;
+        WebUpdateAudioBridge.setAudioPlaying(true);
         _errorMessage = null;
         notifyListeners();
       } else if (_replayLastTrack != null) {
@@ -455,6 +603,7 @@ class AudioPlayerProvider extends ChangeNotifier {
 
   Future<void> pause() async {
     _isPlaying = false;
+    WebUpdateAudioBridge.setAudioPlaying(false);
     notifyListeners();
     try {
       await _player?.pause();
@@ -505,6 +654,7 @@ class AudioPlayerProvider extends ChangeNotifier {
   Future<void> closePlayer() async {
     _playRequestToken++;
     _isPlaying = false;
+    WebUpdateAudioBridge.setAudioPlaying(false);
     _isLoading = false;
     _hasLoadedSource = false;
     _currentAudioId = null;
@@ -544,6 +694,7 @@ class AudioPlayerProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    WebUpdateAudioBridge.setAudioPlaying(false);
     _posSub?.cancel();
     _durSub?.cancel();
     _stateSub?.cancel();

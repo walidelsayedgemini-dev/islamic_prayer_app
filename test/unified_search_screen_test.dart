@@ -2,17 +2,22 @@ import 'dart:ui' show SemanticsFlag;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:islamic_prayer_app/screens/unified_search_screen.dart';
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
+
   testWidgets('shows RTL local-search prompt before a query is entered',
       (tester) async {
     await tester.pumpWidget(
       const MaterialApp(home: UnifiedSearchScreen()),
     );
 
-    expect(find.text('البحث في المكتبة'), findsOneWidget);
+    expect(find.text('البحث في الفردوس'), findsOneWidget);
     expect(find.text('ابدأ البحث'), findsOneWidget);
     expect(
       tester
@@ -34,7 +39,7 @@ void main() {
     );
 
     final chips = find.byType(FilterChip);
-    expect(chips, findsNWidgets(5));
+    expect(chips, findsNWidgets(8));
     final first = tester.widget<FilterChip>(chips.first);
     expect(first.selected, isTrue);
     expect(tester.getSize(chips.first).height, greaterThanOrEqualTo(48));

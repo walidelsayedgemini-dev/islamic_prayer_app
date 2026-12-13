@@ -124,8 +124,11 @@ class BackupBundle {
       'offset_isha',
       'quran_khatma_auto_record_on_save_v1',
       'quran_focus_reading_mode',
+      'quran_font_size',
+      'quran_line_spacing',
       'home_shortcuts_selection_v1',
       'tasbih_simple_view_enabled',
+      'theme_favorites_v1',
     },
   };
 
@@ -183,8 +186,11 @@ class BackupBundle {
     'adhkar_guided_session_v1': BackupValueKind.string,
     'quran_khatma_auto_record_on_save_v1': BackupValueKind.boolean,
     'quran_focus_reading_mode': BackupValueKind.boolean,
+    'quran_font_size': BackupValueKind.decimal,
+    'quran_line_spacing': BackupValueKind.decimal,
     'home_shortcuts_selection_v1': BackupValueKind.stringList,
     'tasbih_simple_view_enabled': BackupValueKind.boolean,
+    'theme_favorites_v1': BackupValueKind.stringList,
     // Non-sensitive presentation/accessibility/prayer-calculation settings.
     'calc_method': BackupValueKind.integer,
     'madhab': BackupValueKind.integer,

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:islamic_prayer_app/models/arena_games_catalog.dart';
 import 'package:islamic_prayer_app/models/unified_search_result.dart';
 import 'package:islamic_prayer_app/services/unified_search_service.dart';
 
@@ -80,6 +81,34 @@ void main() {
         maxResultsPerSource: 40,
       );
       expect(results.length, lessThanOrEqualTo(3));
+    });
+
+    test('indexes font-size settings with direct section routing metadata', () {
+      final results = UnifiedSearchService.searchCatalogs(
+        'حجم الخط',
+        sources: {UnifiedSearchSource.settings},
+      );
+
+      expect(results, isNotEmpty);
+      expect(results.first.source, UnifiedSearchSource.settings);
+      expect(results.first.settingsSectionId, 'comfort');
+      expect(results.first.settingsQuery, 'حجم الخط');
+      expect(results.first.location, contains('الإعدادات'));
+    });
+
+    test('indexes existing game titles with their unchanged catalog ids', () {
+      final game = ArenaGamesCatalog.featuredGames.firstWhere(
+        (destination) => destination.definition != null,
+      );
+      final results = UnifiedSearchService.searchCatalogs(
+        game.title,
+        sources: {UnifiedSearchSource.game},
+      );
+
+      expect(results, isNotEmpty);
+      expect(results.first.source, UnifiedSearchSource.game);
+      expect(results.first.gameId, game.id);
+      expect(results.first.stableKey, 'game:${game.id}');
     });
   });
 }

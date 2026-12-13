@@ -69,4 +69,42 @@ void main() {
           ArenaLibraryStore.recentStorageKey,
         ]));
   });
+
+  test('new reader and theme preferences use strict backup types', () async {
+    final preferences = BackupBundle.capture(
+      <String, Object?>{
+        'quran_font_size': 30.0,
+        'quran_line_spacing': 2.1,
+        'theme_favorites_v1': <String>['garden_morning'],
+        'feature_help_seen_v1_quran_reader': true,
+      },
+      categories: {BackupCategory.preferences},
+    );
+
+    expect(
+        preferences.values.keys,
+        unorderedEquals(<String>[
+          'quran_font_size',
+          'quran_line_spacing',
+          'theme_favorites_v1',
+        ]));
+    final raw = preferences.toPlainText();
+    final preview = await BackupService.inspectBackup(raw);
+    final sharedPreferences = await SharedPreferences.getInstance();
+    final restore = await BackupService.restorePreview(
+      preview,
+      preferences: sharedPreferences,
+    );
+    expect(restore.succeeded, isTrue);
+    expect(sharedPreferences.getDouble('quran_font_size'), 30.0);
+    expect(sharedPreferences.getDouble('quran_line_spacing'), 2.1);
+    expect(sharedPreferences.getStringList('theme_favorites_v1'),
+        ['garden_morning']);
+    expect(
+        () => BackupBundle.capture(
+              <String, Object?>{'quran_font_size': 30},
+              categories: {BackupCategory.preferences},
+            ),
+        throwsFormatException);
+  });
 }
