@@ -258,6 +258,11 @@ async function main() {
 
   {
     const source = fs.readFileSync('web/flutter_bootstrap.js', 'utf8');
+    // The existing Pages check validates this actual registration call.
+    assert.equal(
+      source.includes("navigator.serviceWorker.register('offline-worker.js'"),
+      true,
+    );
     assert.equal(source.includes('localStorage.clear'), false);
     assert.equal(source.includes('localStorage.removeItem'), false);
     assert.equal(source.includes('caches.delete'), false);

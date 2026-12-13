@@ -29,7 +29,7 @@ _flutter.loader.load({config: {canvasKitBaseUrl: 'canvaskit/'}});
 
   function makeController(options = {}) {
     const doc = options.document || global.document;
-    const nav = options.navigator || global.navigator;
+    const navigator = options.navigator || global.navigator;
     const pageLocation = options.location || global.location;
     const storage = getSessionStorage(options.sessionStorage);
     const reload = options.reload || (() => pageLocation.reload());
@@ -266,7 +266,7 @@ _flutter.loader.load({config: {canvasKitBaseUrl: 'canvaskit/'}});
 
     function offerUpdate() {
       const worker = registration?.waiting;
-      if (!worker || !nav?.serviceWorker?.controller) return;
+      if (!worker || !navigator?.serviceWorker?.controller) return;
       waitingWorker = worker;
       versionKey = scopeKey(worker);
       if (!notice) createNotice();
@@ -291,15 +291,15 @@ _flutter.loader.load({config: {canvasKitBaseUrl: 'canvaskit/'}});
     }
 
     function start() {
-      if (!nav?.serviceWorker || typeof nav.serviceWorker.register !== 'function') {
+      if (!navigator?.serviceWorker || typeof navigator.serviceWorker.register !== 'function') {
         return Promise.resolve(null);
       }
-      nav.serviceWorker.addEventListener('controllerchange', () => {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (!activationRequested || reloadIssued) return;
         reloadIssued = true;
         reload();
       });
-      return nav.serviceWorker.register('offline-worker.js', {updateViaCache: 'none'})
+      return navigator.serviceWorker.register('offline-worker.js', {updateViaCache: 'none'})
           .then(bindRegistration)
           .catch((error) => {
             (global.console || console).warn('Offline save unavailable', error);
