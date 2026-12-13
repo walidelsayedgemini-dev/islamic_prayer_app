@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/daily_inspiration_model.dart';
 import '../models/hijri_calendar_model.dart';
 import '../models/prayer_info.dart';
 import '../models/prayer_model.dart';
+import '../models/quran_model.dart';
 import '../providers/settings_provider.dart';
 import '../services/home_shortcuts_store.dart';
 import '../theme/islamic_theme.dart';
@@ -30,7 +32,10 @@ import 'islamic_stories_screen.dart';
 import 'main_navigation_screen.dart';
 import 'prayer_22_details_sheet.dart';
 import 'quran_azkar_sheet.dart';
+import 'quran_reader_screen.dart';
 import 'sahih_hadith_screen.dart';
+import '../widgets/firdaws_modal_sheet.dart';
+import '../widgets/prayer_location_status.dart';
 
 class PrayerHomeScreen extends StatefulWidget {
   const PrayerHomeScreen({super.key});
@@ -46,11 +51,15 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
       List<String>.of(HomeShortcutsStore.defaultIds);
   bool _shortcutSelectionChanged = false;
   bool _shortcutsExpanded = false;
+  int? _savedReadingSurah;
+  int? _savedReadingAyah;
+  String? _savedReadingSurahName;
 
   @override
   void initState() {
     super.initState();
     unawaited(_loadShortcutSelection());
+    unawaited(_loadSavedReadingPosition());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -62,6 +71,68 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
     setState(() {
       _selectedShortcutIds = HomeShortcutsStore.sanitize(stored);
     });
+  }
+
+  Future<void> _loadSavedReadingPosition() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final surahNumber = prefs.getInt('quran_last_surah');
+      final ayahNumber = prefs.getInt('quran_last_ayah');
+      if (surahNumber == null ||
+          ayahNumber == null ||
+          surahNumber < 1 ||
+          surahNumber > 114 ||
+          ayahNumber < 1 ||
+          ayahNumber > 286) {
+        if (mounted) {
+          setState(() {
+            _savedReadingSurah = null;
+            _savedReadingAyah = null;
+            _savedReadingSurahName = null;
+          });
+        }
+        return;
+      }
+
+      final surahs = await QuranRepository.loadCompleteQuran();
+      final surah = QuranRepository.findSurahByNumber(surahs, surahNumber);
+      if (!mounted) return;
+      if (surah == null || ayahNumber > surah.versesCount) {
+        setState(() {
+          _savedReadingSurah = null;
+          _savedReadingAyah = null;
+          _savedReadingSurahName = null;
+        });
+        return;
+      }
+      setState(() {
+        _savedReadingSurah = surahNumber;
+        _savedReadingAyah = ayahNumber;
+        _savedReadingSurahName = surah.cleanName;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _savedReadingSurah = null;
+        _savedReadingAyah = null;
+        _savedReadingSurahName = null;
+      });
+    }
+  }
+
+  Future<void> _openSavedReadingPosition() async {
+    final surahNumber = _savedReadingSurah;
+    final ayahNumber = _savedReadingAyah;
+    if (surahNumber == null || ayahNumber == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => QuranReaderScreen(
+          initialSurahNumber: surahNumber,
+          initialHighlightAyah: ayahNumber,
+        ),
+      ),
+    );
+    if (mounted) await _loadSavedReadingPosition();
   }
 
   @override
@@ -391,6 +462,7 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
 
   Widget _buildPrayerHero({
     required ThemeData theme,
+    required SettingsProvider settings,
     required Prayer prayer,
     required DateTime time,
     required Duration remaining,
@@ -402,10 +474,16 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
     return ParadiseHero(
       title: 'الصلاة القادمة',
       subtitle: '${_prayerName(prayer)} · ${_formatTime(time)}',
-      minHeight: 276,
+      minHeight: 252,
+      dense: true,
       footer: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          PrayerLocationStatus(
+            settings: settings,
+            onChooseCity: () => _chooseCityManually(settings),
+          ),
+          const SizedBox(height: 8),
           Container(
             width: double.infinity,
             padding: const EdgeInsetsDirectional.fromSTEB(14, 11, 14, 11),
@@ -945,7 +1023,7 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
+      backgroundColor: Colors.transparent,
       builder: (_) => _HomeShortcutCustomizationSheet(
         shortcuts: shortcuts,
         selectedIds: _selectedShortcutIds,
@@ -1134,6 +1212,65 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
     );
   }
 
+  Widget? _buildReadingResumeCard() {
+    final surahNumber = _savedReadingSurah;
+    final ayahNumber = _savedReadingAyah;
+    final surahName = _savedReadingSurahName;
+    if (surahNumber == null || ayahNumber == null || surahName == null) {
+      return null;
+    }
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final reference =
+        'سورة $surahName · الآية ${_toArabicIndicDigits('$ayahNumber')}';
+    return Semantics(
+      button: true,
+      label: 'كمّل من حيث توقفت، $reference',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: _openSavedReadingPosition,
+          borderRadius: BorderRadius.circular(FirdawsRadius.card),
+          child: CalmCard(
+            padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 12, 12),
+            color: scheme.surface,
+            child: Row(
+              children: [
+                const CalmIconBadge(Icons.bookmark_added_outlined, size: 42),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'كمّل من حيث توقفت',
+                        softWrap: true,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        reference,
+                        softWrap: true,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(Icons.chevron_left_rounded,
+                    color: scheme.primary, size: 22),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildInspirationCard(ThemeData theme) {
     final verse = DailyVerse.getTodayVerse();
     final scheme = theme.colorScheme;
@@ -1224,90 +1361,6 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildLocationNotice(ThemeData theme, SettingsProvider settings) {
-    final waiting = settings.isDetectingLocation ||
-        settings.cityName.contains('جاري') ||
-        settings.cityName.contains('جارٍ');
-    final hasError = settings.lastLocationError != null;
-    if (!waiting && !hasError) return const SizedBox.shrink();
-
-    final message = waiting
-        ? settings.hasConfirmedLocation
-            ? 'جارٍ تحديث الموقع؛ قد تتغير المواقيت بعد اكتمال التحديث.'
-            : 'جارٍ تحديد الموقع. المواقيت الحالية مؤقتة حتى يكتمل التحديد أو تختار مدينة.'
-        : settings.hasConfirmedLocation
-            ? 'تعذّر تحديث الموقع؛ نحتفظ بالموقع السابق. يمكنك المحاولة مجدداً أو اختيار مدينة.'
-            : 'تعذّر تحديد موقع موثوق؛ المواقيت الحالية مؤقتة وليست لمدينة مؤكدة. اختر مدينتك يدوياً.';
-    return CalmCard(
-      padding: const EdgeInsets.all(14),
-      child: LayoutBuilder(
-        builder: (context, _) {
-          final indicator = settings.isDetectingLocation
-              ? SizedBox(
-                  width: 23,
-                  height: 23,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.3,
-                    color: theme.colorScheme.primary,
-                  ),
-                )
-              : Icon(
-                  hasError ? Icons.location_off_outlined : Icons.my_location,
-                  color: theme.colorScheme.primary,
-                );
-          final messageRow = Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: indicator,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  message,
-                  softWrap: true,
-                  style: theme.textTheme.bodySmall?.copyWith(height: 1.5),
-                ),
-              ),
-            ],
-          );
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              messageRow,
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  TextButton.icon(
-                    onPressed: settings.isDetectingLocation
-                        ? null
-                        : () => _refreshLocation(settings),
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(44, 44),
-                    ),
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('تحديث الموقع'),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => _chooseCityManually(settings),
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(44, 44),
-                    ),
-                    icon: const Icon(Icons.location_city_outlined),
-                    label: const Text('اختيار المدينة يدوياً'),
-                  ),
-                ],
-              ),
-            ],
-          );
-        },
       ),
     );
   }
@@ -1562,6 +1615,7 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
                                       contentConstraints.maxWidth >= 820;
                                   final hero = _buildPrayerHero(
                                     theme: theme,
+                                    settings: settings,
                                     prayer: upcomingPrayer,
                                     time: nextTime,
                                     remaining: remaining,
@@ -1581,23 +1635,20 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
                                       _buildInspirationCard(theme);
                                   final shortcuts =
                                       _buildShortcutSection(context);
-                                  final locationNotice =
-                                      _buildLocationNotice(theme, settings);
+                                  final resumeCard = _buildReadingResumeCard();
 
                                   return Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
-                                      if (settings.isDetectingLocation ||
-                                          settings.lastLocationError != null ||
-                                          settings.cityName.contains('جاري') ||
-                                          settings.cityName
-                                              .contains('جارٍ')) ...[
-                                        locationNotice,
-                                        const SizedBox(height: 20),
-                                      ],
                                       hero,
-                                      const SizedBox(height: 25),
+                                      if (resumeCard != null) ...[
+                                        const SizedBox(height: 14),
+                                        resumeCard,
+                                      ],
+                                      const SizedBox(height: 14),
+                                      shortcuts,
+                                      const SizedBox(height: 24),
                                       if (wide)
                                         Row(
                                           crossAxisAlignment:
@@ -1616,8 +1667,6 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
                                         const SizedBox(height: 23),
                                         inspiration,
                                       ],
-                                      const SizedBox(height: 26),
-                                      shortcuts,
                                     ],
                                   );
                                 },
@@ -1671,74 +1720,38 @@ class _HomeShortcutCustomizationSheetState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * .86,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.outlineVariant,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                'تخصيص الاختصارات',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'اختر حتى ٤ اختصارات تظهر أولاً في الصفحة الرئيسية.',
-                softWrap: true,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: widget.shortcuts.length,
-                  itemBuilder: (context, index) {
-                    final shortcut = widget.shortcuts[index];
-                    final selected = _selectedIds.contains(shortcut.id);
-                    final atLimit = _selectedIds.length >= 4 && !selected;
-                    return CheckboxListTile(
-                      value: selected,
-                      onChanged: atLimit
-                          ? null
-                          : (value) => _toggle(shortcut.id, value ?? false),
-                      secondary: CalmIconBadge(shortcut.icon, size: 38),
-                      title: Text(shortcut.title, softWrap: true),
-                      subtitle: Text(shortcut.subtitle, softWrap: true),
-                      controlAffinity: ListTileControlAffinity.leading,
-                      contentPadding: EdgeInsets.zero,
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 8),
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(_selectedIds),
-                child: const Text('حفظ الاختيارات'),
-              ),
-            ],
+      child: FirdawsModalSheet(
+        title: 'تخصيص الاختصارات',
+        subtitle: 'اختر حتى ٤ اختصارات تظهر أولاً في الصفحة الرئيسية.',
+        scrollBody: false,
+        maxHeightFactor: .86,
+        footer: SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: () => Navigator.of(context).pop(_selectedIds),
+            child: const Text('حفظ الاختيارات'),
           ),
+        ),
+        child: ListView.builder(
+          itemCount: widget.shortcuts.length,
+          itemBuilder: (context, index) {
+            final shortcut = widget.shortcuts[index];
+            final selected = _selectedIds.contains(shortcut.id);
+            final atLimit = _selectedIds.length >= 4 && !selected;
+            return CheckboxListTile(
+              value: selected,
+              onChanged: atLimit
+                  ? null
+                  : (value) => _toggle(shortcut.id, value ?? false),
+              secondary: CalmIconBadge(shortcut.icon, size: 38),
+              title: Text(shortcut.title, softWrap: true),
+              subtitle: Text(shortcut.subtitle, softWrap: true),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+            );
+          },
         ),
       ),
     );

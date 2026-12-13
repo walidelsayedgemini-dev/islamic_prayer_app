@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/events_missions_catalog.dart';
+import '../models/tasbih_reset_snapshot.dart';
 import '../models/tasbih_1000_catalog.dart';
 import '../models/tasbih_challenge.dart';
 import '../providers/comfort_provider.dart';
@@ -16,7 +17,9 @@ import '../providers/hasanat_provider.dart';
 import '../providers/hoor_companion_provider.dart';
 import '../providers/jannati_provider.dart';
 import '../services/activity_stats_store.dart';
+import '../services/tasbih_session_store.dart';
 import '../widgets/calm_ui.dart';
+import '../widgets/firdaws_modal_sheet.dart';
 import '../widgets/interactive_tasbih_beads.dart';
 import '../widgets/paradise_ui.dart';
 import 'main_navigation_screen.dart';
@@ -37,11 +40,13 @@ class _TasbihScreenState extends State<TasbihScreen> {
   String? _activeChallengeId;
   TasbihChallenge? _customChallenge;
   bool _vibrationEnabled = true;
+  bool _simpleViewEnabled = false;
   bool _isLoadingState = true;
   bool _stateLoadFailed = false;
   String? _interactionFeedback;
   Timer? _feedbackTimer;
   final Map<String, int> _challengeProgress = {};
+  TasbihResetSnapshot? _lastResetSnapshot;
 
   List<TasbihDuaEntry> get _dhikrCatalog => Tasbih1000Catalog.all1000;
 
@@ -62,6 +67,7 @@ class _TasbihScreenState extends State<TasbihScreen> {
 
   Future<void> _loadTasbihState() async {
     try {
+      await TasbihSessionStore.waitForIdle();
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
 
@@ -70,7 +76,12 @@ class _TasbihScreenState extends State<TasbihScreen> {
       if (savedProgressRaw != null) {
         final decoded = jsonDecode(savedProgressRaw) as Map<String, dynamic>;
         for (final entry in decoded.entries) {
-          loadedProgress[entry.key] = (entry.value as num).toInt();
+          final value = entry.value;
+          if (value is int &&
+              value >= 0 &&
+              value <= TasbihResetSnapshot.maxPersistedCount) {
+            loadedProgress[entry.key] = value;
+          }
         }
       }
 
@@ -78,11 +89,17 @@ class _TasbihScreenState extends State<TasbihScreen> {
       TasbihChallenge? loadedCustom;
       if (customRaw != null) {
         final challenge = jsonDecode(customRaw) as Map<String, dynamic>;
+        final rawTarget = challenge['targetCount'];
+        if (rawTarget is! int ||
+            rawTarget < 1 ||
+            rawTarget > TasbihResetSnapshot.maxTarget) {
+          throw const FormatException('Invalid custom challenge target');
+        }
         loadedCustom = TasbihChallenge(
           id: 'custom_user',
           title: challenge['title'] ?? 'تحديي الخاص',
           dhikr: challenge['dhikr'] ?? 'سُبْحَانَ اللَّهِ',
-          targetCount: (challenge['targetCount'] as num?)?.toInt() ?? 100,
+          targetCount: rawTarget,
           badge: 'تحدٍ خاص',
           rewardVirtue: 'ورد مخصص من اختيارك للثبات على الذكر.',
           icon: Icons.flag_rounded,
@@ -91,6 +108,56 @@ class _TasbihScreenState extends State<TasbihScreen> {
         );
       }
 
+      TasbihResetSnapshot? loadedResetSnapshot;
+      final resetSnapshotRaw = prefs.getString('tasbih_last_reset_snapshot');
+      if (resetSnapshotRaw != null) {
+        try {
+          final decoded = jsonDecode(resetSnapshotRaw);
+          if (decoded is Map<String, dynamic>) {
+            final savedCounter = prefs.getInt('tasbih_counter') ?? 0;
+            final savedTarget =
+                (prefs.getInt('tasbih_target') ?? 33).clamp(1, 100000);
+            final savedDhikrIndex = (prefs.getInt('tasbih_dhikr_idx') ?? 0)
+                .clamp(0, _dhikrCatalog.length - 1);
+            final rawActiveId = prefs.getString('tasbih_active_challenge');
+            final activeId = _isKnownChallengeId(rawActiveId, loadedCustom)
+                ? rawActiveId
+                : null;
+            final activeChallenge = activeId == 'custom_user'
+                ? loadedCustom
+                : (activeId == null
+                    ? null
+                    : TasbihChallengesCatalog.getById(activeId));
+            loadedResetSnapshot = TasbihResetSnapshot.fromJson(
+              decoded,
+              currentCounter: savedCounter,
+              currentActiveChallengeId: activeId,
+              currentActiveChallengeProgress:
+                  activeId == null ? 0 : (loadedProgress[activeId] ?? 0),
+              currentTarget: savedTarget,
+              currentSelectedDhikrIndex: savedDhikrIndex,
+              currentActiveChallengeTarget: activeChallenge?.targetCount,
+              currentActiveChallengeSignature: activeChallenge == null
+                  ? null
+                  : _challengeSignature(activeChallenge),
+              knownChallengeIds: {
+                if (loadedCustom != null) loadedCustom.id,
+              },
+            );
+          }
+        } catch (error) {
+          debugPrint('Tasbih reset snapshot discarded: $error');
+        }
+      }
+
+      final savedActiveId = prefs.getString('tasbih_active_challenge');
+      final activeChallengeId =
+          _isKnownChallengeId(savedActiveId, loadedCustom)
+              ? savedActiveId
+              : null;
+      final shouldDiscardResetSnapshot =
+          resetSnapshotRaw != null && loadedResetSnapshot == null;
+
       setState(() {
         _counter = prefs.getInt('tasbih_counter') ?? 0;
         _target = (prefs.getInt('tasbih_target') ?? 33).clamp(1, 100000);
@@ -98,14 +165,20 @@ class _TasbihScreenState extends State<TasbihScreen> {
             .clamp(0, _dhikrCatalog.length - 1);
         _totalLifetimeTasbih = prefs.getInt('tasbih_lifetime') ?? 0;
         _completedChallengesCount = prefs.getInt('tasbih_completed_count') ?? 0;
-        _activeChallengeId = prefs.getString('tasbih_active_challenge');
+        _activeChallengeId = activeChallengeId;
         _vibrationEnabled = prefs.getBool('tasbih_vibration_enabled') ?? true;
+        _simpleViewEnabled =
+            prefs.getBool('tasbih_simple_view_enabled') ?? false;
         _customChallenge = loadedCustom;
+        _lastResetSnapshot = loadedResetSnapshot;
         _isLoadingState = false;
         _challengeProgress
           ..clear()
           ..addAll(loadedProgress);
       });
+      if (shouldDiscardResetSnapshot) {
+        unawaited(_persistResetSnapshot());
+      }
     } catch (error) {
       debugPrint('Tasbih state load error: $error');
       if (mounted) {
@@ -124,36 +197,104 @@ class _TasbihScreenState extends State<TasbihScreen> {
   }
 
   Future<void> _saveTasbihState() async {
+    return _persistSessionState(
+      state: _captureSessionState(),
+      snapshot: _lastResetSnapshot,
+    );
+  }
+
+  Future<void> _persistResetSnapshot() async {
+    return _persistSessionState(
+      state: _captureSessionState(),
+      snapshot: _lastResetSnapshot,
+    );
+  }
+
+  TasbihSessionState _captureSessionState() {
+    return TasbihSessionState(
+      counter: _counter,
+      target: _target,
+      selectedDhikrIndex: _selectedDhikrIndex,
+      totalLifetimeTasbih: _totalLifetimeTasbih,
+      completedChallengesCount: _completedChallengesCount,
+      vibrationEnabled: _vibrationEnabled,
+      activeChallengeId: _activeChallengeId,
+      challengeProgress: _challengeProgress,
+      customChallengeJson: _customChallenge == null
+          ? null
+          : jsonEncode(_customChallenge!.toJson()),
+    );
+  }
+
+  Future<void> _persistSessionState({
+    required TasbihSessionState state,
+    required TasbihResetSnapshot? snapshot,
+  }) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('tasbih_counter', _counter);
-      await prefs.setInt('tasbih_target', _target);
-      await prefs.setInt('tasbih_dhikr_idx', _selectedDhikrIndex);
-      await prefs.setInt('tasbih_lifetime', _totalLifetimeTasbih);
-      await prefs.setInt('tasbih_completed_count', _completedChallengesCount);
-      await prefs.setBool('tasbih_vibration_enabled', _vibrationEnabled);
-      if (_activeChallengeId != null) {
-        await prefs.setString('tasbih_active_challenge', _activeChallengeId!);
-      } else {
-        await prefs.remove('tasbih_active_challenge');
-      }
-      await prefs.setString(
-        'tasbih_challenge_progress',
-        jsonEncode(_challengeProgress),
+      final saved = await TasbihSessionStore.saveSession(
+        state: state,
+        resetSnapshot: snapshot,
       );
-      if (_customChallenge != null) {
-        await prefs.setString(
-          'tasbih_custom_challenge',
-          jsonEncode(_customChallenge!.toJson()),
-        );
+      if (!saved && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تعذّر حفظ حالة السبحة الأخيرة على هذا الجهاز.'),
+        ));
       }
     } catch (error) {
-      debugPrint('Tasbih state save error: $error');
+      debugPrint('Tasbih session save error: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تعذّر حفظ حالة السبحة الأخيرة على هذا الجهاز.'),
+        ));
+      }
     }
+  }
+
+  Future<void> _setSimpleView(bool enabled) async {
+    final previous = _simpleViewEnabled;
+    setState(() => _simpleViewEnabled = enabled);
+    try {
+      final saved = await TasbihSessionStore.saveSimpleView(enabled);
+      if (!saved && mounted) {
+        if (_simpleViewEnabled == enabled) {
+          setState(() => _simpleViewEnabled = previous);
+        }
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تعذّر حفظ تفضيل الواجهة المبسطة.'),
+        ));
+      }
+    } catch (error) {
+      debugPrint('Tasbih simple view save error: $error');
+      if (mounted) {
+        if (_simpleViewEnabled == enabled) {
+          setState(() => _simpleViewEnabled = previous);
+        }
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('تعذّر حفظ تفضيل الواجهة المبسطة.'),
+        ));
+      }
+    }
+  }
+
+  bool _isKnownChallengeId(String? id, TasbihChallenge? customChallenge) {
+    if (id == null) return true;
+    if (id == 'custom_user') return customChallenge != null;
+    return TasbihChallengesCatalog.builtIn
+        .any((challenge) => challenge.id == id);
+  }
+
+  String _challengeSignature(TasbihChallenge challenge) =>
+      '${challenge.title}\u0000${challenge.dhikr}\u0000${challenge.targetCount}';
+
+  void _invalidateUndo() {
+    if (_lastResetSnapshot == null) return;
+    setState(() => _lastResetSnapshot = null);
+    unawaited(_persistResetSnapshot());
   }
 
   void _onBeadPressed() {
     if (_isLoadingState) return;
+    _invalidateUndo();
     if (_vibrationEnabled) HapticFeedback.selectionClick();
 
     final challenge = _activeChallenge;
@@ -229,12 +370,40 @@ class _TasbihScreenState extends State<TasbihScreen> {
   }
 
   void _reset() {
+    final challenge = _activeChallenge;
+    _lastResetSnapshot = TasbihResetSnapshot(
+      counter: _counter,
+      activeChallengeId: _activeChallengeId,
+      activeChallengeProgress:
+          challenge == null ? 0 : (_challengeProgress[challenge.id] ?? 0),
+      target: _target,
+      selectedDhikrIndex: _selectedDhikrIndex,
+      activeChallengeTarget: challenge?.targetCount,
+      activeChallengeSignature:
+          challenge == null ? null : _challengeSignature(challenge),
+    );
     setState(() {
-      final challenge = _activeChallenge;
       if (challenge != null) _challengeProgress[challenge.id] = 0;
       _counter = 0;
+      _interactionFeedback = 'تم تصفير عدّاد الجلسة ويمكن التراجع عنه';
     });
-    _saveTasbihState();
+    unawaited(_persistResetSnapshot());
+  }
+
+  void _undoReset() {
+    final snapshot = _lastResetSnapshot;
+    if (snapshot == null) return;
+    setState(() {
+      _counter = snapshot.counter;
+      _activeChallengeId = snapshot.activeChallengeId;
+      if (snapshot.activeChallengeId != null) {
+        _challengeProgress[snapshot.activeChallengeId!] =
+            snapshot.activeChallengeProgress;
+      }
+      _lastResetSnapshot = null;
+      _interactionFeedback = 'تم التراجع عن آخر تصفير';
+    });
+    unawaited(_persistResetSnapshot());
   }
 
   Future<void> _showTargetDialog() async {
@@ -262,6 +431,7 @@ class _TasbihScreenState extends State<TasbihScreen> {
             onPressed: () {
               final value = int.tryParse(controller.text.trim());
               if (value == null || value < 1) return;
+              _invalidateUndo();
               setState(() => _target = value.clamp(1, 100000));
               _saveTasbihState();
               Navigator.pop(dialogContext);
@@ -292,7 +462,7 @@ class _TasbihScreenState extends State<TasbihScreen> {
         ],
       ),
     );
-    if (shouldReset == true) _reset();
+    if (shouldReset == true && mounted) _reset();
   }
 
   void _showOptionsSheet() {
@@ -301,28 +471,18 @@ class _TasbihScreenState extends State<TasbihScreen> {
       isScrollControlled: true,
       showDragHandle: true,
       builder: (sheetContext) {
-        final scheme = Theme.of(sheetContext).colorScheme;
         return StatefulBuilder(
-          builder: (context, setSheetState) => SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-              child: Column(
+          builder: (context, setSheetState) {
+            final scheme = Theme.of(context).colorScheme;
+            return FirdawsModalSheet(
+              title: 'إدارة السبحة',
+              subtitle: 'إعداداتك ومؤشراتك واختصاراتك في مكان واحد.',
+              onClose: () => Navigator.pop(sheetContext),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    'إدارة السبحة',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    'إعداداتك ومؤشراتك واختصاراتك في مكان واحد.',
-                    softWrap: true,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                          height: 1.5,
-                        ),
-                  ),
-                  const SizedBox(height: 20),
                   ParadiseSection(
                     title: 'ملخص محفوظ',
                     child: LayoutBuilder(
@@ -357,20 +517,38 @@ class _TasbihScreenState extends State<TasbihScreen> {
                   CalmCard(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
-                      vertical: 4,
+                      vertical: 0,
                     ),
                     color: scheme.surface,
-                    child: SwitchListTile.adaptive(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                      title: const Text('الاهتزاز عند الضغط'),
-                      subtitle:
-                          const Text('فعّل أو أوقف الاهتزاز مع كل تسبيحة.'),
-                      value: _vibrationEnabled,
-                      onChanged: (value) {
-                        setState(() => _vibrationEnabled = value);
-                        setSheetState(() {});
-                        _saveTasbihState();
-                      },
+                    child: Column(
+                      children: [
+                        SwitchListTile.adaptive(
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 8),
+                          title: const Text('الاهتزاز عند الضغط'),
+                          subtitle:
+                              const Text('فعّل أو أوقف الاهتزاز مع كل تسبيحة.'),
+                          value: _vibrationEnabled,
+                          onChanged: (value) {
+                            setState(() => _vibrationEnabled = value);
+                            setSheetState(() {});
+                            _saveTasbihState();
+                          },
+                        ),
+                        const Divider(height: 1),
+                        SwitchListTile.adaptive(
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 8),
+                          title: const Text('واجهة مبسطة'),
+                          subtitle: const Text(
+                              'أظهر الذكر والعداد والهدف، وأخفِ الخيارات الأقل استخداماً.'),
+                          value: _simpleViewEnabled,
+                          onChanged: (value) {
+                            setSheetState(() {});
+                            unawaited(_setSimpleView(value));
+                          },
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -425,8 +603,9 @@ class _TasbihScreenState extends State<TasbihScreen> {
                   ),
                 ],
               ),
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -477,6 +656,7 @@ class _TasbihScreenState extends State<TasbihScreen> {
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                         child: OutlinedButton.icon(
                           onPressed: () {
+                            _invalidateUndo();
                             setState(() {
                               _activeChallengeId = null;
                               _counter = 0;
@@ -656,6 +836,7 @@ class _TasbihScreenState extends State<TasbihScreen> {
                                               AlignmentDirectional.centerEnd,
                                           child: FilledButton.tonal(
                                             onPressed: () {
+                                              _invalidateUndo();
                                               setState(() {
                                                 _activeChallengeId =
                                                     challenge.id;
@@ -747,6 +928,7 @@ class _TasbihScreenState extends State<TasbihScreen> {
                 color: Theme.of(context).colorScheme.primary,
                 isCustom: true,
               );
+              _invalidateUndo();
               setState(() {
                 _customChallenge = challenge;
                 _activeChallengeId = challenge.id;
@@ -858,6 +1040,7 @@ class _TasbihScreenState extends State<TasbihScreen> {
                                           .primaryContainer
                                       : null,
                                   onTap: () {
+                                    _invalidateUndo();
                                     setState(() {
                                       _selectedDhikrIndex = entry.number - 1;
                                       _counter = 0;
@@ -1138,14 +1321,20 @@ class _TasbihScreenState extends State<TasbihScreen> {
             spacing: 8,
             runSpacing: 8,
             alignment: WrapAlignment.center,
-            children: [
-              if (!hasActiveChallenge)
-                OutlinedButton.icon(
+              children: [
+                if (!hasActiveChallenge)
+                  OutlinedButton.icon(
                   onPressed: _showTargetDialog,
-                  icon: const Icon(Icons.flag_outlined, size: 18),
-                  label: const Text('تغيير الهدف'),
-                ),
-              TextButton.icon(
+                    icon: const Icon(Icons.flag_outlined, size: 18),
+                    label: const Text('تغيير الهدف'),
+                  ),
+                if (_lastResetSnapshot != null)
+                  OutlinedButton.icon(
+                    onPressed: _undoReset,
+                    icon: const Icon(Icons.undo_rounded, size: 18),
+                    label: const Text('تراجع عن التصفير'),
+                  ),
+                TextButton.icon(
                 onPressed: _confirmReset,
                 icon: const Icon(Icons.restart_alt_rounded, size: 18),
                 label: const Text('إعادة العدّ'),
@@ -1203,6 +1392,37 @@ class _TasbihScreenState extends State<TasbihScreen> {
     );
   }
 
+  Widget _buildSimpleView({
+    required TasbihChallenge? activeChallenge,
+    required String activeDhikr,
+    required int effectiveTarget,
+    required int remaining,
+    required double progress,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildDhikrPanel(
+          activeChallenge: activeChallenge,
+          activeDhikr: activeDhikr,
+        ),
+        const SizedBox(height: 14),
+        _buildCounterPanel(
+          effectiveTarget: effectiveTarget,
+          remaining: remaining,
+          progress: progress,
+          hasActiveChallenge: activeChallenge != null,
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: () => unawaited(_setSimpleView(false)),
+          icon: const Icon(Icons.fullscreen_rounded),
+          label: const Text('الخروج من الواجهة المبسطة'),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeChallenge = _activeChallenge;
@@ -1232,6 +1452,15 @@ class _TasbihScreenState extends State<TasbihScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (_isLoadingState || _stateLoadFailed) _buildLoadNotice(),
+          if (_simpleViewEnabled)
+            _buildSimpleView(
+              activeChallenge: activeChallenge,
+              activeDhikr: activeDhikr,
+              effectiveTarget: effectiveTarget,
+              remaining: remaining,
+              progress: progress,
+            ),
+          if (!_simpleViewEnabled) ...[
           LayoutBuilder(
             builder: (context, constraints) {
               final dhikrPanel = _buildDhikrPanel(
@@ -1320,6 +1549,7 @@ class _TasbihScreenState extends State<TasbihScreen> {
               ],
             ),
           ),
+          ],
         ],
       ),
     );

@@ -326,13 +326,21 @@ class SettingsProvider extends ChangeNotifier {
     final savedCity = _prefs!.getString('city_name');
     final hasSavedLocation = savedLatitude != null &&
         savedLongitude != null &&
+        LocationService.areValidCoordinates(savedLatitude, savedLongitude) &&
         savedCity != null &&
         savedCity.trim().isNotEmpty &&
         savedCity != "الموقع الحالي المكتشف (GPS)" &&
         !savedCity.contains('جار') &&
         !savedCity.contains('تحديد') &&
         !savedCity.contains('لم تُحدّد');
-    if (hasSavedLocation) {
+    // Older versions did not save this flag. Keep their valid city migration,
+    // but never turn an explicit unconfirmed state into confirmed on restart.
+    final savedConfirmation = _prefs!.getBool('location_confirmed');
+    final savedSource = _prefs!.getString('location_source');
+    final provisionalSource = savedSource != null &&
+        const ['مؤقت', 'غير مؤكدة', 'تعذر', 'فشل', 'خطأ']
+            .any(savedSource.contains);
+    if (hasSavedLocation && savedConfirmation != false && !provisionalSource) {
       _cityName = savedCity;
       _hasConfirmedLocation = true;
       _locationSourceLabel = _prefs!.getString('location_source') ??

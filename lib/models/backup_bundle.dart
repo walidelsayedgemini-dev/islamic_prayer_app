@@ -39,7 +39,7 @@ class BackupBundle {
 
   static const Map<BackupCategory, String> categoryDescriptions = {
     BackupCategory.prayerWorship:
-        'سجلات الصلاة والتسبيح والورد والختمة، دون الملاحظات اليومية.',
+        'سجلات الصلاة والتسبيح وجلسات الأذكار والورد والختمة، دون الملاحظات اليومية.',
     BackupCategory.games:
         'تقدّم الألعاب والمراحل والشارات ومقاييس اللعب المحلية.',
     BackupCategory.learning:
@@ -58,6 +58,7 @@ class BackupBundle {
       'quran_wird_goal_pages',
       'quran_wird_today_v1',
       'quran_khatma_plan_v1',
+      'adhkar_guided_session_v1',
     },
     BackupCategory.games: {
       'firdaws_mission_progress',
@@ -124,6 +125,7 @@ class BackupBundle {
       'quran_khatma_auto_record_on_save_v1',
       'quran_focus_reading_mode',
       'home_shortcuts_selection_v1',
+      'tasbih_simple_view_enabled',
     },
   };
 
@@ -178,9 +180,11 @@ class BackupBundle {
     'quran_wird_goal_pages': BackupValueKind.integer,
     'quran_wird_today_v1': BackupValueKind.string,
     'quran_khatma_plan_v1': BackupValueKind.string,
+    'adhkar_guided_session_v1': BackupValueKind.string,
     'quran_khatma_auto_record_on_save_v1': BackupValueKind.boolean,
     'quran_focus_reading_mode': BackupValueKind.boolean,
     'home_shortcuts_selection_v1': BackupValueKind.stringList,
+    'tasbih_simple_view_enabled': BackupValueKind.boolean,
     // Non-sensitive presentation/accessibility/prayer-calculation settings.
     'calc_method': BackupValueKind.integer,
     'madhab': BackupValueKind.integer,
@@ -220,6 +224,7 @@ class BackupBundle {
     'quran_bookmarks_v1',
     'quran_wird_today_v1',
     'quran_khatma_plan_v1',
+    'adhkar_guided_session_v1',
   };
 
   final int version;
