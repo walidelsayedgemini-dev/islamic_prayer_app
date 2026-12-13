@@ -48,37 +48,19 @@ class PrayerStatsScreen extends StatelessWidget {
       textDirection: TextDirection.rtl,
       child: CalmPage(
         title: 'إحصائيات الصلاة',
-        subtitle: 'متابعة التزامك خلال الأسبوع والشهر',
+        subtitle: 'متابعة التزامك خلال الأسبوع وآخر 30 يومًا',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: CalmStat(
-                      value: '$weekRate٪', label: 'التزام آخر 7 أيام'),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: CalmStat(
-                      value: '$monthRate٪', label: 'التزام آخر 30 يومًا'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: CalmStat(
-                      value: '${user.currentPrayerStreak}',
-                      label: 'أيام متتالية حاليًا'),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: CalmStat(
-                      value: '${user.bestPrayerStreak}',
-                      label: 'أفضل سلسلة'),
-                ),
+            _ResponsiveStatGrid(
+              stats: [
+                CalmStat(value: '$weekRate٪', label: 'التزام آخر 7 أيام'),
+                CalmStat(value: '$monthRate٪', label: 'التزام آخر 30 يومًا'),
+                CalmStat(
+                    value: '${user.currentPrayerStreak}',
+                    label: 'أيام متتالية حاليًا'),
+                CalmStat(
+                    value: '${user.bestPrayerStreak}', label: 'أفضل سلسلة'),
               ],
             ),
             const SizedBox(height: 22),
@@ -96,18 +78,50 @@ class PrayerStatsScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 22),
-            const CalmSectionTitle('الشهر كاملًا'),
+            const CalmSectionTitle('آخر 30 يومًا'),
             const SizedBox(height: 10),
             CalmCard(
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final d in days.reversed)
-                    _MonthCell(
-                      day: d.day,
-                      count: user.recordForDate(d).completedObligatoryCount,
+                  Text(
+                    'كل مربع يمثل يومًا واحدًا. كلما ازداد امتلاء اللون زاد عدد الصلوات المسجّلة.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      height: 1.45,
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      _HeatmapLegendItem(
+                        color: theme.colorScheme.primary.withOpacity(.08),
+                        label: 'لا تسجيل',
+                      ),
+                      _HeatmapLegendItem(
+                        color: theme.colorScheme.primary.withOpacity(.4),
+                        label: 'تسجيل جزئي',
+                      ),
+                      _HeatmapLegendItem(
+                        color: theme.colorScheme.primary,
+                        label: 'الصلوات الخمس',
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final d in days.reversed)
+                        _MonthCell(
+                          date: d,
+                          count: user.recordForDate(d).completedObligatoryCount,
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -118,25 +132,17 @@ class PrayerStatsScreen extends StatelessWidget {
               future: TasbihDailyStore.load(),
               builder: (context, snapshot) {
                 final data = snapshot.data ?? const <String, int>{};
-                return Row(
-                  children: [
-                    Expanded(
-                      child: CalmStat(
-                          value: '${TasbihDailyStore.sumLastDays(data, 1)}',
-                          label: 'تسبيح اليوم'),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: CalmStat(
-                          value: '${TasbihDailyStore.sumLastDays(data, 7)}',
-                          label: 'آخر 7 أيام'),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: CalmStat(
-                          value: '${TasbihDailyStore.sumLastDays(data, 30)}',
-                          label: 'آخر 30 يومًا'),
-                    ),
+                return _ResponsiveStatGrid(
+                  stats: [
+                    CalmStat(
+                        value: '${TasbihDailyStore.sumLastDays(data, 1)}',
+                        label: 'تسبيح اليوم'),
+                    CalmStat(
+                        value: '${TasbihDailyStore.sumLastDays(data, 7)}',
+                        label: 'آخر 7 أيام'),
+                    CalmStat(
+                        value: '${TasbihDailyStore.sumLastDays(data, 30)}',
+                        label: 'آخر 30 يومًا'),
                   ],
                 );
               },
@@ -182,6 +188,41 @@ class PrayerStatsScreen extends StatelessWidget {
       'الأحد',
     ];
     return weekdays[d.weekday - 1];
+  }
+}
+
+class _ResponsiveStatGrid extends StatelessWidget {
+  final List<Widget> stats;
+
+  const _ResponsiveStatGrid({required this.stats});
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = 14.0;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textScale = textScaler.scale(16) / 16;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // A larger text scale needs a wider slot for Arabic labels. The grid
+        // therefore naturally moves from three columns to two or one instead
+        // of squeezing or clipping the same CalmStat content.
+        final minimumItemWidth = 142 * textScale;
+        var columns =
+            ((constraints.maxWidth + gap) / (minimumItemWidth + gap)).floor();
+        columns = columns.clamp(1, 3).toInt();
+        final itemWidth =
+            (constraints.maxWidth - (columns - 1) * gap) / columns;
+
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final stat in stats) SizedBox(width: itemWidth, child: stat),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -251,17 +292,58 @@ class _PrayerRow extends StatelessWidget {
   }
 }
 
+class _HeatmapLegendItem extends StatelessWidget {
+  final Color color;
+  final String label;
+
+  const _HeatmapLegendItem({required this.color, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 18,
+          height: 18,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(5),
+            border: Border.all(color: theme.colorScheme.outlineVariant),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _MonthCell extends StatelessWidget {
-  final int day;
+  final DateTime date;
   final int count;
-  const _MonthCell({required this.day, required this.count});
+  const _MonthCell({required this.date, required this.count});
+
+  static String _formatFullDate(DateTime date) {
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    return '$day/$month/${date.year}';
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final opacity = count == 0 ? .08 : .2 + (count / 5) * .8;
     return Tooltip(
-      message: 'يوم $day: $count/5',
+      message: 'التاريخ: ${_formatFullDate(date)}\nالمكتمل: $count من 5 صلوات',
       child: Container(
         width: 38,
         height: 38,
@@ -270,7 +352,7 @@ class _MonthCell extends StatelessWidget {
           color: scheme.primary.withOpacity(opacity),
           borderRadius: BorderRadius.circular(10),
         ),
-        child: Text('$day',
+        child: Text('${date.day}',
             style: TextStyle(
                 fontSize: 12,
                 color: count >= 3 ? scheme.onPrimary : scheme.onSurface)),

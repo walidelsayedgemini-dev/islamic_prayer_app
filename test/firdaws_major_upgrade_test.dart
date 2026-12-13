@@ -285,7 +285,14 @@ void main() {
       userScore: 220,
       rivalScore: 140,
     );
-    expect(phrase, contains('أحمد'));
+    // Valid catalog phrases may address the player without using {name}.
+    final validWinPhrases = ChallengePhrasesCatalog.winPhrases.map((template) =>
+        ChallengePhrasesCatalog.formatPhrase(template,
+            name: 'أحمد', rival: fam.selectedRival.name));
+    expect(validWinPhrases, contains(phrase));
+    expect(fam.lastMatchWon, isTrue);
+    expect(fam.history.first.userScore, 220);
+    expect(fam.history.first.rivalScore, 140);
     expect(fam.userWins, 1);
 
     final dual = fam.recordDualPlayerMatch(

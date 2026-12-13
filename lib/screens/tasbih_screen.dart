@@ -188,7 +188,13 @@ class _TasbihScreenState extends State<TasbihScreen> {
       if (mounted) setState(() => _interactionFeedback = null);
     });
 
-    unawaited(TasbihDailyStore.increment());
+    unawaited(TasbihDailyStore.increment().catchError((Object error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text(
+            'تعذّر تحديث إحصائيات التسبيح اليومية. لم يتأثر عدّاد الجلسة.'),
+      ));
+    }));
     final user = Provider.of<FirdawsUserProvider>(context, listen: false);
     unawaited(user.recordDhikrByText(activeDhikrText));
 
