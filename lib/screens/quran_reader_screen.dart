@@ -47,6 +47,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
   String _filterType = 'all'; // all, makki, madani, short
   bool _mushafContinuousMode = true;
   bool _useTraditionalMushafFont = true;
+  bool _focusReadingMode = false;
   double _fontSize = 23.0;
 
   int? _lastReadSurah;
@@ -89,6 +90,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
         _mushafContinuousMode = prefs.getBool('quran_mushaf_mode') ?? true;
         _useTraditionalMushafFont =
             prefs.getBool('quran_use_amiri_font') ?? true;
+        _focusReadingMode = prefs.getBool('quran_focus_reading_mode') ?? false;
         _lastReadSurah = prefs.getInt('quran_last_surah');
         _lastReadAyah = prefs.getInt('quran_last_ayah');
         _autoRecordKhatmaOnPositionSave =
@@ -742,6 +744,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
   }
 
   void _showBookmarksSheet(List<QuranSurah> allSurahs) {
+    final searchController = TextEditingController();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -749,6 +752,10 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheetState) {
           final theme = Theme.of(context);
+          final query = searchController.text;
+          final visibleBookmarks = _bookmarks
+              .where((bookmark) => _bookmarkMatchesSearch(bookmark, query))
+              .toList();
           return Directionality(
             textDirection: TextDirection.rtl,
             child: SizedBox(
@@ -771,6 +778,34 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                       ),
                     ]),
                   ),
+                  Padding(
+                    padding:
+                        const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 10),
+                    child: TextField(
+                      key: const ValueKey('quran_bookmark_search'),
+                      controller: searchController,
+                      textDirection: TextDirection.rtl,
+                      textInputAction: TextInputAction.search,
+                      onChanged: (_) => setSheetState(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'ابحث باسم السورة أو مرجع الآية',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: query.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'مسح بحث العلامات',
+                                icon: const Icon(Icons.clear_rounded),
+                                onPressed: () {
+                                  searchController.clear();
+                                  setSheetState(() {});
+                                },
+                              ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
                   Expanded(
                     child: _bookmarks.isEmpty
                         ? const Center(
@@ -782,10 +817,34 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                               ),
                             ),
                           )
+                        : visibleBookmarks.isEmpty
+                            ? Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.search_off_rounded,
+                                          size: 38),
+                                      const SizedBox(height: 10),
+                                      const Text('لا توجد علامات مطابقة'),
+                                      const SizedBox(height: 8),
+                                      TextButton.icon(
+                                        onPressed: () {
+                                          searchController.clear();
+                                          setSheetState(() {});
+                                        },
+                                        icon: const Icon(Icons.refresh_rounded),
+                                        label: const Text('مسح البحث'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
                         : ListView.builder(
-                            itemCount: _bookmarks.length,
+                                itemCount: visibleBookmarks.length,
                             itemBuilder: (context, index) {
-                              final b = _bookmarks[index];
+                                  final b = visibleBookmarks[index];
                               return ListTile(
                                 leading: const Icon(Icons.star_rounded),
                                 title: Text(
@@ -799,14 +858,15 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                                 },
                                 trailing: IconButton(
                                   tooltip: 'حذف العلامة',
-                                  icon:
-                                      const Icon(Icons.delete_outline_rounded),
+                                      icon: const Icon(
+                                          Icons.delete_outline_rounded),
                                   onPressed: () async {
                                     if (_bookmarkSaving) return;
                                     final updated = _bookmarks
                                         .where((x) => x.id != b.id)
                                         .toList();
-                                    final saving = _persistBookmarks(updated);
+                                        final saving =
+                                            _persistBookmarks(updated);
                                     setSheetState(() {});
                                     await saving;
                                     if (sheetContext.mounted) {
@@ -824,7 +884,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
           );
         },
       ),
-    );
+    ).whenComplete(searchController.dispose);
   }
 
   Future<void> _saveReadingBookmark(
@@ -906,6 +966,52 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
       await prefs.setBool('quran_mushaf_mode', _mushafContinuousMode);
       await prefs.setBool('quran_use_amiri_font', _useTraditionalMushafFont);
     } catch (_) {}
+  }
+
+  Future<void> _setFocusReadingMode(bool enabled) async {
+    if (!mounted) return;
+    setState(() => _focusReadingMode = enabled);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('quran_focus_reading_mode', enabled);
+    } catch (_) {}
+  }
+
+  String _normalizeBookmarkSearch(String input) {
+    final normalized = normalizeArabicForSearch(input);
+    return normalized.replaceAllMapped(
+      RegExp(r'[٠-٩۰-۹]'),
+      (match) {
+        const arabic = '٠١٢٣٤٥٦٧٨٩';
+        const persian = '۰۱۲۳۴۵۶۷۸۹';
+        final value = match.group(0)!;
+        final arabicIndex = arabic.indexOf(value);
+        if (arabicIndex >= 0) return '$arabicIndex';
+        return '${persian.indexOf(value)}';
+      },
+    );
+  }
+
+  String _bookmarkSearchText(String input) => _normalizeBookmarkSearch(input)
+      .replaceAll(RegExp(r'[\s:،,؛;./\\\-]+'), ' ')
+      .trim();
+
+  bool _bookmarkMatchesSearch(QuranBookmark bookmark, String query) {
+    final normalizedQuery = _bookmarkSearchText(query);
+    if (normalizedQuery.isEmpty) return true;
+    final surah = _normalizeBookmarkSearch(bookmark.surahName);
+    final ayah = bookmark.ayahNumber.toString();
+    final number = bookmark.surahNumber.toString();
+    final candidates = [
+      surah,
+      'سورة $surah',
+      '$surah $ayah',
+      'سورة $surah $ayah',
+      '$surah $number $ayah',
+      '$number $ayah',
+      'آية $ayah',
+    ].map(_bookmarkSearchText);
+    return candidates.any((candidate) => candidate.contains(normalizedQuery));
   }
 
   Future<void> _loadQuranData() async {
@@ -1031,8 +1137,10 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
             Expanded(
                 child: _buildBodyContent(
                     palette, settings, player, palette.accentColor)),
+            if (!(_focusReadingMode && _activeSurah != null))
             PersistentAudioPlayerBar(
-              themeOption: IslamicTheme.getThemeOption(settings.selectedTheme),
+                themeOption:
+                    IslamicTheme.getThemeOption(settings.selectedTheme),
               isNightMode: settings.isNightEffective,
               onOpenDrawer: () => Navigator.of(context).pop(),
             ),
@@ -1049,6 +1157,61 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
   ) {
     final inSurahView = _activeSurah != null;
     final accent = palette.accentColor;
+    if (inSurahView && _focusReadingMode) {
+      return Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: palette.cardColor,
+          border: Border(bottom: BorderSide(color: palette.dividerColor)),
+        ),
+        padding: const EdgeInsetsDirectional.fromSTEB(8, 4, 8, 4),
+        child: Row(
+          children: [
+            IconButton(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              tooltip: 'العودة إلى فهرس السور',
+              icon: Icon(Icons.arrow_back_rounded, color: accent),
+              onPressed: () {
+                _setFocusReadingMode(false);
+                setState(() => _activeSurah = null);
+              },
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'سورة ${_activeSurah!.cleanName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    'وضع التركيز • ${_activeSurah!.isMakki ? 'مكية' : 'مدنية'} • ${toArabicIndicDigits(_activeSurah!.versesCount)} آية',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        TextStyle(color: palette.textSecondary, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              tooltip: 'الخروج من وضع التركيز',
+              icon: Icon(Icons.fullscreen_exit_rounded, color: accent),
+              onPressed: () => _setFocusReadingMode(false),
+            ),
+          ],
+        ),
+      );
+    }
     final title =
         inSurahView ? 'سورة ${_activeSurah!.cleanName}' : 'المصحف الشريف';
     final subtitle = inSurahView
@@ -1337,7 +1500,11 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                         _openSurah(lastSurahObj, highlightAyah: _lastReadAyah),
                     padding:
                         const EdgeInsetsDirectional.fromSTEB(16, 15, 14, 15),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Container(
                           width: 46,
@@ -1346,14 +1513,15 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                             color: accent.withOpacity(.12),
                             borderRadius: BorderRadius.circular(16),
                           ),
-                          child: Icon(Icons.bookmark_rounded, color: accent),
+                              child:
+                                  Icon(Icons.bookmark_rounded, color: accent),
                         ),
                         const SizedBox(width: 13),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('متابعة القراءة',
+                                  Text('موضع القراءة المحفوظ',
                                   style: TextStyle(
                                       color: palette.textSecondary,
                                       fontSize: 12)),
@@ -1369,7 +1537,24 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                             ],
                           ),
                         ),
-                        Icon(Icons.arrow_forward_rounded, color: accent),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: FilledButton.icon(
+                            onPressed: () => _openSurah(lastSurahObj,
+                                highlightAyah: _lastReadAyah),
+                            icon:
+                                const Icon(Icons.play_arrow_rounded, size: 18),
+                            label: const Text('متابعة القراءة'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: accent,
+                              foregroundColor: palette.onAccentColor,
+                              minimumSize: const Size(44, 44),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -1738,6 +1923,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
 
     return Column(
       children: [
+        if (!_focusReadingMode)
         _readingSurface(
           palette: palette,
           margin: const EdgeInsets.fromLTRB(14, 12, 14, 2),
@@ -1756,10 +1942,20 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                    OutlinedButton.icon(
+                      onPressed: () => _setFocusReadingMode(true),
+                      icon: const Icon(Icons.fullscreen_rounded, size: 18),
+                      label: const Text('وضع التركيز'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: accent,
+                        side: BorderSide(color: accent.withOpacity(.55)),
+                        minimumSize: const Size(44, 44),
+                      ),
+                    ),
                   OutlinedButton.icon(
                     onPressed: () {
-                      setState(
-                          () => _mushafContinuousMode = !_mushafContinuousMode);
+                        setState(() =>
+                            _mushafContinuousMode = !_mushafContinuousMode);
                       _saveSettingsPrefs();
                     },
                     icon: Icon(
@@ -1778,7 +1974,8 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                   ),
                   Container(
                     constraints: const BoxConstraints(minHeight: 44),
-                    padding: const EdgeInsetsDirectional.only(start: 8, end: 4),
+                      padding:
+                          const EdgeInsetsDirectional.only(start: 8, end: 4),
                     decoration: BoxDecoration(
                       color: palette.elevatedCardColor,
                       borderRadius: BorderRadius.circular(14),
@@ -1817,8 +2014,9 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                     ]),
                   ),
                   ChoiceChip(
-                    label: Text(
-                        _useTraditionalMushafFont ? 'خط المصحف' : 'خط التطبيق'),
+                      label: Text(_useTraditionalMushafFont
+                          ? 'خط المصحف'
+                          : 'خط التطبيق'),
                     selected: _useTraditionalMushafFont,
                     selectedColor: accent,
                     backgroundColor: palette.elevatedCardColor,
@@ -1920,6 +2118,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                     color: palette.textSecondary, fontSize: 13, height: 1.4),
               ),
               const SizedBox(height: 15),
+              if (!_focusReadingMode)
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -2067,12 +2266,16 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                       color: accent,
                       fontSize: 13,
                       fontWeight: FontWeight.bold)),
+              if (!_focusReadingMode)
               Wrap(spacing: 4, runSpacing: 4, children: [
                 TextButton.icon(
-                  onPressed: () => _showAyahTafsirModal(surah, pageAyahs.first),
-                  icon: Icon(Icons.menu_book_outlined, size: 18, color: accent),
+                    onPressed: () =>
+                        _showAyahTafsirModal(surah, pageAyahs.first),
+                    icon:
+                        Icon(Icons.menu_book_outlined, size: 18, color: accent),
                   label: Text('التفسير', style: TextStyle(color: accent)),
-                  style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+                    style:
+                        TextButton.styleFrom(minimumSize: const Size(44, 44)),
                 ),
                 TextButton.icon(
                   onPressed: () => _saveReadingBookmark(
@@ -2084,7 +2287,8 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                   icon: Icon(Icons.bookmark_add_outlined,
                       size: 18, color: accent),
                   label: Text('حفظ الموضع', style: TextStyle(color: accent)),
-                  style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+                    style:
+                        TextButton.styleFrom(minimumSize: const Size(44, 44)),
                 ),
               ]),
             ],
@@ -2161,6 +2365,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                         style: TextStyle(
                             color: palette.textSecondary, fontSize: 12)),
                   ]),
+              if (!_focusReadingMode)
               Wrap(spacing: 0, children: [
                 IconButton(
                   tooltip: 'فتح التفسير',
@@ -2170,8 +2375,8 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                   onPressed: () => _showAyahTafsirModal(surah, ayah),
                 ),
                 IconButton(
-                  tooltip: _bookmarks
-                          .any((b) => b.id == '${surah.number}:${ayah.number}')
+                    tooltip: _bookmarks.any(
+                            (b) => b.id == '${surah.number}:${ayah.number}')
                       ? 'إزالة العلامة المرجعية'
                       : 'إضافة علامة مرجعية',
                   constraints:
@@ -2208,7 +2413,8 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                   tooltip: 'نسخ الآية',
                   constraints:
                       const BoxConstraints(minWidth: 44, minHeight: 44),
-                  icon: Icon(Icons.copy_rounded, color: palette.textSecondary),
+                    icon:
+                        Icon(Icons.copy_rounded, color: palette.textSecondary),
                   onPressed: () {
                     Clipboard.setData(ClipboardData(
                         text:

@@ -46,6 +46,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isLoadingDiagnostics = true;
   bool _testAlarmScheduled = false;
   String? _diagnosticsError;
+  final TextEditingController _settingsSearchController =
+      TextEditingController();
+  String _settingsQuery = '';
+  final Map<String, bool> _sectionExpanded = <String, bool>{
+    'appearance': true,
+    'comfort': true,
+    'location': true,
+    'prayer': true,
+    'notifications': true,
+    'reminders': true,
+    'account': false,
+    'games': false,
+    'advanced': false,
+  };
 
   NotificationPlatformCapabilities get _notificationCapabilities =>
       widget.notificationCapabilities ??
@@ -62,7 +76,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _settingsSearchController.addListener(_onSettingsSearchChanged);
     _loadDiagnostics();
+  }
+
+  @override
+  void dispose() {
+    _settingsSearchController
+      ..removeListener(_onSettingsSearchChanged)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _onSettingsSearchChanged() {
+    final query = _settingsSearchController.text;
+    if (query == _settingsQuery || !mounted) return;
+    setState(() => _settingsQuery = query);
+  }
+
+  void _clearSettingsSearch() {
+    _settingsSearchController.clear();
+    FocusScope.of(context).unfocus();
+  }
+
+  String _normalizeArabicSearch(String value) {
+    return value
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u06D6-\u06ED]'), '')
+        .replaceAll('ـ', '')
+        .replaceAll(RegExp(r'[أإآٱ]'), 'ا')
+        .replaceAll('ى', 'ي');
+  }
+
+  bool _matchesSettingsSearch(_SettingsSectionDefinition section) {
+    final query = _normalizeArabicSearch(_settingsQuery.trim());
+    if (query.isEmpty) return true;
+    final haystack = _normalizeArabicSearch(
+      '${section.title} ${section.keywords.join(' ')}',
+    );
+    final words = query.split(RegExp(r'\s+')).where((word) => word.isNotEmpty);
+    return haystack.contains(query) || words.every(haystack.contains);
   }
 
   Future<void> _loadDiagnostics() async {
@@ -339,97 +392,228 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final settings = Provider.of<SettingsProvider>(context);
     final user = Provider.of<FirdawsUserProvider>(context);
     final currentFont = FontCatalog.getByFamily(settings.selectedFont);
+    final reminderAvailable =
+        context.watch<ReminderPreferencesProvider?>() != null;
+    final arenaAvailable = context.watch<ArenaExperienceProvider?>() != null;
+    final sections = <_SettingsSectionDefinition>[
+      _SettingsSectionDefinition(
+        id: 'appearance',
+        title: 'المظهر والثيمات',
+        icon: Icons.palette_outlined,
+        keywords: const ['الهوية الإضاءة الوضع الداكن الخط الثيمات الطابع'],
+        builder: () => _buildThemeStudio(context, settings, currentFont),
+      ),
+      _SettingsSectionDefinition(
+        id: 'comfort',
+        title: 'الراحة والقراءة',
+        icon: Icons.accessibility_new_rounded,
+        keywords: const ['راحة تكبير النص تباين حركة تسهيل'],
+        builder: () => const ComfortSettingsSection(),
+      ),
+      _SettingsSectionDefinition(
+        id: 'notifications',
+        title: 'الأذان والتنبيهات',
+        icon: Icons.notifications_active_outlined,
+        keywords: const ['أذان إشعارات منبه صوت تذكير صامت صلاحية'],
+        builder: () => _buildNotificationSection(context, settings),
+      ),
+      _SettingsSectionDefinition(
+        id: 'location',
+        title: 'الموقع والمدن المحفوظة',
+        icon: Icons.location_on_outlined,
+        keywords: const ['مدينة سفر GPS شبكة تحديد المكان'],
+        builder: () => _buildLocationSection(context, settings),
+      ),
+      _SettingsSectionDefinition(
+        id: 'prayer',
+        title: 'حساب مواقيت الصلاة',
+        icon: Icons.schedule_outlined,
+        keywords: const ['الصلاة الحساب العصر المذهب الفجر المغرب مواقيت'],
+        builder: () => _buildPrayerSection(context, settings),
+      ),
+      if (reminderAvailable)
+        _SettingsSectionDefinition(
+          id: 'reminders',
+          title: 'التذكيرات',
+          icon: Icons.event_note_outlined,
+          keywords: const ['ورد يومي تذكير متابعة'],
+          builder: () => ReminderSettingsSection(onNavigate: widget.onNavigate),
+        ),
+      _SettingsSectionDefinition(
+        id: 'account',
+        title: 'الحساب والمحتوى',
+        icon: Icons.person_outline_rounded,
+        keywords: const ['الملف الشخصي تنزيلات صوتي محتوى'],
+        builder: () => _buildAccountSection(context, user),
+      ),
+      if (arenaAvailable)
+        _SettingsSectionDefinition(
+          id: 'games',
+          title: 'تجربة ألعاب الفردوس',
+          icon: Icons.sports_esports_outlined,
+          keywords: const ['الألعاب اهتزازات رسوم صعوبة بطارية مؤثرات'],
+          builder: () => _buildArenaExperienceSection(context),
+        ),
+      _SettingsSectionDefinition(
+        id: 'advanced',
+        title: 'تخصيصات إضافية',
+        icon: Icons.tune_rounded,
+        initiallyExpanded: false,
+        keywords: const ['متقدم لمس خلفية ويدجت مؤثرات صوتية'],
+        builder: () => _buildAdvancedSection(context, settings),
+      ),
+    ];
+    final visibleSections =
+        sections.where(_matchesSettingsSearch).toList(growable: false);
 
     return CalmPage(
       title: 'إعدادات تجربتك',
       subtitle: 'اختر مظهرك، واضبط الموقع والتنبيهات بما يلائم يومك.',
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final textScale = MediaQuery.textScalerOf(context).scale(1);
-          final wide = constraints.maxWidth >= 850 && textScale <= 1.2;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildThemeStudio(context, settings, currentFont),
-              _buildSectionDivider(context),
-              if (wide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: _buildLocationSection(context, settings)),
-                    const SizedBox(width: 22),
-                    Expanded(child: _buildPrayerSection(context, settings)),
-                  ],
-                )
-              else ...[
-                _buildLocationSection(context, settings),
-                const SizedBox(height: 26),
-                _buildPrayerSection(context, settings),
-              ],
-              _buildSectionDivider(context),
-              _buildNotificationSection(context, settings),
-              _buildSectionDivider(context),
-              if (context.watch<ReminderPreferencesProvider?>() != null) ...[
-                ReminderSettingsSection(onNavigate: widget.onNavigate),
-                _buildSectionDivider(context),
-              ],
-              if (wide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: _buildAccountSection(context, user)),
-                    const SizedBox(width: 22),
-                    Expanded(child: _buildAdvancedSection(context, settings)),
-                  ],
-                )
-              else ...[
-                _buildAccountSection(context, user),
-                const SizedBox(height: 26),
-                _buildAdvancedSection(context, settings),
-              ],
-              _buildSectionDivider(context),
-              _buildArenaExperienceSection(context),
-              _buildSectionDivider(context),
-              const ComfortSettingsSection(),
-            ],
-          );
-        },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildSettingsSearch(context),
+          const SizedBox(height: 18),
+          if (visibleSections.isEmpty)
+            _buildNoSettingsResults(context)
+          else
+            for (final section in visibleSections)
+              _buildDiscoverableSection(context, section),
+        ],
       ),
     );
   }
 
-  Widget _buildSectionDivider(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return ExcludeSemantics(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
+  Widget _buildSettingsSearch(BuildContext context) {
+    final hasQuery = _settingsQuery.trim().isNotEmpty;
+    return TextField(
+      key: const ValueKey('settings-search-field'),
+      controller: _settingsSearchController,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        labelText: 'بحث سريع في الإعدادات',
+        hintText: 'مثال: الصلاة، الصوت، القراءة',
+        prefixIcon: const Icon(Icons.search_rounded),
+        suffixIcon: hasQuery
+            ? IconButton(
+                tooltip: 'مسح البحث',
+                onPressed: _clearSettingsSearch,
+                icon: const Icon(Icons.clear_rounded),
+              )
+            : null,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+      ),
+    );
+  }
+
+  Widget _buildNoSettingsResults(BuildContext context) {
+    final theme = Theme.of(context);
+    return CalmCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Icon(Icons.search_off_rounded,
+              size: 34, color: theme.colorScheme.onSurfaceVariant),
+          const SizedBox(height: 8),
+          Text(
+            'لا توجد إعدادات مطابقة',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'جرّب كلمة أقصر أو امسح البحث لعرض كل الإعدادات.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _clearSettingsSearch,
+            icon: const Icon(Icons.restart_alt_rounded),
+            label: const Text('مسح البحث'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDiscoverableSection(
+    BuildContext context,
+    _SettingsSectionDefinition section,
+  ) {
+    final savedExpanded =
+        _sectionExpanded[section.id] ?? section.initiallyExpanded;
+    final isSearching = _settingsQuery.trim().isNotEmpty;
+    final expanded = isSearching ? true : savedExpanded;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant.withOpacity(.7),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: Divider(
-                height: 1,
-                color: scheme.outlineVariant.withOpacity(.72),
+            Semantics(
+              button: true,
+              expanded: expanded,
+              label: section.title,
+              onTap: () => _toggleSection(section),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  key: ValueKey('settings-section-${section.id}'),
+                  onTap: () => _toggleSection(section),
+                  child: Padding(
+                    padding:
+                        const EdgeInsetsDirectional.fromSTEB(16, 14, 12, 14),
+                    child: Row(
+                      children: [
+                        CalmIconBadge(section.icon, size: 40),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            section.title,
+                            softWrap: true,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        Icon(
+                          expanded
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
+                          semanticLabel: expanded ? 'طي القسم' : 'فتح القسم',
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
-            Container(
-              width: 7,
-              height: 7,
-              margin: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: const BoxDecoration(
-                color: Color(0xFFB99C64),
-                shape: BoxShape.circle,
+            if (expanded)
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 12, 12),
+                child: section.builder(),
               ),
-            ),
-            Expanded(
-              child: Divider(
-                height: 1,
-                color: scheme.outlineVariant.withOpacity(.72),
-              ),
-            ),
           ],
         ),
       ),
     );
+  }
+
+  void _toggleSection(_SettingsSectionDefinition section) {
+    setState(() => _sectionExpanded[section.id] =
+        !(_sectionExpanded[section.id] ?? section.initiallyExpanded));
   }
 
   Widget _buildThemeStudio(
@@ -649,136 +833,133 @@ class _SettingsScreenState extends State<SettingsScreen> {
   ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return ParadiseSection(
-      title: 'الموقع',
-      child: CalmCard(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            CalmActionTile(
-              icon: Icons.location_on_outlined,
-              title: settings.cityName,
-              subtitle: settings.lastLocationStatus,
-            ),
-            _buildLocationStatus(context, settings),
-            if (settings.hasConfirmedLocation && settings.timeZoneId == null)
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 8),
-                child: Text(
-                  'لا تتوفر منطقة زمنية موثقة لهذا الموقع؛ ستُستخدم ساعة الجهاز وقد لا تطابق التوقيت المحلي للمدينة.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.tertiary,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-            if (settings.hasConfirmedLocation &&
-                settings.timeZoneId != null &&
-                settings.timeZoneSourceLabel ==
-                    'إعدادات المنطقة الزمنية في الجهاز')
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 8),
-                child: Text(
-                  'منطقة التوقيت مأخوذة من إعداد الجهاز (${settings.timeZoneId}) وليست من خدمة تحدد المنطقة بالإحداثيات؛ تأكد من ضبط الوقت والمنطقة تلقائياً في الهاتف.',
-                  softWrap: true,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.tertiary,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-            if (settings.lastLocationError != null) ...[
-              const SizedBox(height: 4),
-              _buildLocationError(context, settings),
-            ],
-            const SizedBox(height: 8),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('تحديد الموقع تلقائياً'),
-              subtitle: const Text('استخدام GPS أو الشبكة عند التحديث'),
-              value: settings.isAutoLocation,
-              onChanged: settings.isDetectingLocation
-                  ? null
-                  : (value) => _setAutomaticLocation(settings, value),
-            ),
+    return CalmCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CalmActionTile(
+            icon: Icons.location_on_outlined,
+            title: settings.cityName,
+            subtitle: settings.lastLocationStatus,
+          ),
+          _buildLocationStatus(context, settings),
+          if (settings.hasConfirmedLocation && settings.timeZoneId == null)
             Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 6),
+              padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 8),
               child: Text(
-                'عند تعذّر GPS قد يُستخدم تحديد الموقع عبر ipwho.is أو ipapi.co. وقد تُرسل الإحداثيات إلى BigDataCloud لعرض اسم المدينة. هذه خدمات خارجية، وقد تكشف طلباتها عنوان IP؛ اختيار المدينة يدوياً بديل لا يحتاج تحديد موقع الشبكة. وعند حفظ كتاب قد يتحقق التطبيق من رابط مصدره.',
-                softWrap: true,
+                'لا تتوفر منطقة زمنية موثقة لهذا الموقع؛ ستُستخدم ساعة الجهاز وقد لا تطابق التوقيت المحلي للمدينة.',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+                  color: scheme.tertiary,
                   height: 1.45,
                 ),
               ),
             ),
-            if (settings.isDetectingLocation) ...[
-              const SizedBox(height: 2),
-              const LinearProgressIndicator(),
-              const SizedBox(height: 10),
-              Text('جارٍ تحديد موقعك…',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: scheme.onSurfaceVariant)),
-            ],
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 9,
-              runSpacing: 9,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: settings.isDetectingLocation
-                      ? null
-                      : () => _refreshLocation(settings),
-                  icon: const Icon(Icons.my_location_outlined),
-                  label: const Text('تحديث الموقع'),
+          if (settings.hasConfirmedLocation &&
+              settings.timeZoneId != null &&
+              settings.timeZoneSourceLabel ==
+                  'إعدادات المنطقة الزمنية في الجهاز')
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 8),
+              child: Text(
+                'منطقة التوقيت مأخوذة من إعداد الجهاز (${settings.timeZoneId}) وليست من خدمة تحدد المنطقة بالإحداثيات؛ تأكد من ضبط الوقت والمنطقة تلقائياً في الهاتف.',
+                softWrap: true,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.tertiary,
+                  height: 1.45,
                 ),
-                OutlinedButton.icon(
-                  onPressed: () => _showCityPicker(settings),
-                  icon: const Icon(Icons.bookmark_add_outlined),
-                  label: const Text('حفظ مدينة للسفر'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            const CalmDivider(),
-            const SizedBox(height: 10),
-            Text(
-              'مدن محفوظة للسفر',
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w700,
               ),
             ),
+          if (settings.lastLocationError != null) ...[
             const SizedBox(height: 4),
-            Text(
-              'الحفظ لا يغيّر المدينة النشطة. فعّل مدينة واحدة لتُستخدم في الحساب والتنبيهات.',
+            _buildLocationError(context, settings),
+          ],
+          const SizedBox(height: 8),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('تحديد الموقع تلقائياً'),
+            subtitle: const Text('استخدام GPS أو الشبكة عند التحديث'),
+            value: settings.isAutoLocation,
+            onChanged: settings.isDetectingLocation
+                ? null
+                : (value) => _setAutomaticLocation(settings, value),
+          ),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 6),
+            child: Text(
+              'عند تعذّر GPS قد يُستخدم تحديد الموقع عبر ipwho.is أو ipapi.co. وقد تُرسل الإحداثيات إلى BigDataCloud لعرض اسم المدينة. هذه خدمات خارجية، وقد تكشف طلباتها عنوان IP؛ اختيار المدينة يدوياً بديل لا يحتاج تحديد موقع الشبكة. وعند حفظ كتاب قد يتحقق التطبيق من رابط مصدره.',
+              softWrap: true,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
                 height: 1.45,
               ),
             ),
-            const SizedBox(height: 8),
-            if (settings.savedPrayerLocations.isEmpty)
-              Text(
-                'لم تُحفظ مدن بعد.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              )
-            else
-              for (final location in settings.savedPrayerLocations)
-                _buildSavedCityTile(context, settings, location),
-            const SizedBox(height: 6),
-            OutlinedButton.icon(
-              onPressed: settings.hasConfirmedLocation &&
-                      settings.activeSavedLocationId == null
-                  ? () => _saveCurrentLocation(settings)
-                  : null,
-              icon: const Icon(Icons.bookmark_add_outlined),
-              label: const Text('حفظ المدينة الحالية'),
-            ),
+          ),
+          if (settings.isDetectingLocation) ...[
+            const SizedBox(height: 2),
+            const LinearProgressIndicator(),
+            const SizedBox(height: 10),
+            Text('جارٍ تحديد موقعك…',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: scheme.onSurfaceVariant)),
           ],
-        ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 9,
+            runSpacing: 9,
+            children: [
+              OutlinedButton.icon(
+                onPressed: settings.isDetectingLocation
+                    ? null
+                    : () => _refreshLocation(settings),
+                icon: const Icon(Icons.my_location_outlined),
+                label: const Text('تحديث الموقع'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _showCityPicker(settings),
+                icon: const Icon(Icons.bookmark_add_outlined),
+                label: const Text('حفظ مدينة للسفر'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          const CalmDivider(),
+          const SizedBox(height: 10),
+          Text(
+            'مدن محفوظة للسفر',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'الحفظ لا يغيّر المدينة النشطة. فعّل مدينة واحدة لتُستخدم في الحساب والتنبيهات.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (settings.savedPrayerLocations.isEmpty)
+            Text(
+              'لم تُحفظ مدن بعد.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            )
+          else
+            for (final location in settings.savedPrayerLocations)
+              _buildSavedCityTile(context, settings, location),
+          const SizedBox(height: 6),
+          OutlinedButton.icon(
+            onPressed: settings.hasConfirmedLocation &&
+                    settings.activeSavedLocationId == null
+                ? () => _saveCurrentLocation(settings)
+                : null,
+            icon: const Icon(Icons.bookmark_add_outlined),
+            label: const Text('حفظ المدينة الحالية'),
+          ),
+        ],
       ),
     );
   }
@@ -1007,81 +1188,78 @@ class _SettingsScreenState extends State<SettingsScreen> {
     SettingsProvider settings,
   ) {
     final theme = Theme.of(context);
-    return ParadiseSection(
-      title: 'حساب مواقيت الصلاة',
-      child: CalmCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildDropdownField<CalculationMethod>(
-              context: context,
-              title: 'طريقة الحساب',
-              value: settings.calculationMethod,
-              items: CalculationMethod.values
-                  .map(
-                    (method) => DropdownMenuItem<CalculationMethod>(
-                      value: method,
-                      child: Text(PrayerReliabilityLabels.method(method)),
-                    ),
-                  )
-                  .toList(growable: false),
-              onChanged: (value) {
-                if (value != null) settings.setCalculationMethod(value);
-              },
-            ),
-            const SizedBox(height: 14),
-            _buildDropdownField<Madhab>(
-              context: context,
-              title: 'حساب وقت صلاة العصر',
-              value: settings.madhab,
-              items: const [
-                DropdownMenuItem(
-                  value: Madhab.shafi,
-                  child: Text('الجمهور (شافعي، مالكي، حنبلي)'),
-                ),
-                DropdownMenuItem(
-                  value: Madhab.hanafi,
-                  child: Text('المذهب الحنفي'),
-                ),
-              ],
-              onChanged: (value) {
-                if (value != null) settings.setMadhab(value);
-              },
-            ),
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(4, 8, 4, 2),
-              child: Text(
-                'طريقة الحساب تحدد زوايا الفجر والعشاء حسب الجهة المختارة؛ أما ${PrayerReliabilityLabels.madhab(settings.madhab)} فيؤثر على وقت العصر فقط. راجع جدول مسجدك المحلي عند الحاجة.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  height: 1.5,
-                ),
+    return CalmCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildDropdownField<CalculationMethod>(
+            context: context,
+            title: 'طريقة الحساب',
+            value: settings.calculationMethod,
+            items: CalculationMethod.values
+                .map(
+                  (method) => DropdownMenuItem<CalculationMethod>(
+                    value: method,
+                    child: Text(PrayerReliabilityLabels.method(method)),
+                  ),
+                )
+                .toList(growable: false),
+            onChanged: (value) {
+              if (value != null) settings.setCalculationMethod(value);
+            },
+          ),
+          const SizedBox(height: 14),
+          _buildDropdownField<Madhab>(
+            context: context,
+            title: 'حساب وقت صلاة العصر',
+            value: settings.madhab,
+            items: const [
+              DropdownMenuItem(
+                value: Madhab.shafi,
+                child: Text('الجمهور (شافعي، مالكي، حنبلي)'),
+              ),
+              DropdownMenuItem(
+                value: Madhab.hanafi,
+                child: Text('المذهب الحنفي'),
+              ),
+            ],
+            onChanged: (value) {
+              if (value != null) settings.setMadhab(value);
+            },
+          ),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(4, 8, 4, 2),
+            child: Text(
+              'طريقة الحساب تحدد زوايا الفجر والعشاء حسب الجهة المختارة؛ أما ${PrayerReliabilityLabels.madhab(settings.madhab)} فيؤثر على وقت العصر فقط. راجع جدول مسجدك المحلي عند الحاجة.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.5,
               ),
             ),
-            const SizedBox(height: 10),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: EdgeInsets.zero,
-              leading: const CalmIconBadge(Icons.tune_rounded, size: 40),
-              title: const Text('ضبط يدوي للمواقيت'),
-              subtitle: const Text('تصحيح لكل موقع محفوظ على هذا الجهاز'),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, bottom: 8),
-                  child: Text(
-                    'يمكن تقديم الوقت أو تأخيره حتى ١٥ دقيقة. يُحفظ التصحيح لهذا الموقع ولا ينتقل تلقائيًا إلى مدينة أخرى؛ هذه معايرة شخصية وليست فتوى أو جدولًا رسميًا.',
-                    style: theme.textTheme.bodySmall,
-                  ),
+          ),
+          const SizedBox(height: 10),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
+            leading: const CalmIconBadge(Icons.tune_rounded, size: 40),
+            title: const Text('ضبط يدوي للمواقيت'),
+            subtitle: const Text('تصحيح لكل موقع محفوظ على هذا الجهاز'),
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 8),
+                child: Text(
+                  'يمكن تقديم الوقت أو تأخيره حتى ١٥ دقيقة. يُحفظ التصحيح لهذا الموقع ولا ينتقل تلقائيًا إلى مدينة أخرى؛ هذه معايرة شخصية وليست فتوى أو جدولًا رسميًا.',
+                  style: theme.textTheme.bodySmall,
                 ),
-                _buildOffsetSlider(settings, 'الفجر', 'fajr', context),
-                _buildOffsetSlider(settings, 'الظهر', 'dhuhr', context),
-                _buildOffsetSlider(settings, 'العصر', 'asr', context),
-                _buildOffsetSlider(settings, 'المغرب', 'maghrib', context),
-                _buildOffsetSlider(settings, 'العشاء', 'isha', context),
-              ],
-            ),
-          ],
-        ),
+              ),
+              _buildOffsetSlider(settings, 'الفجر', 'fajr', context),
+              _buildOffsetSlider(settings, 'الظهر', 'dhuhr', context),
+              _buildOffsetSlider(settings, 'العصر', 'asr', context),
+              _buildOffsetSlider(settings, 'المغرب', 'maghrib', context),
+              _buildOffsetSlider(settings, 'العشاء', 'isha', context),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1257,259 +1435,276 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final lastPlacedInexactCount = _adhanDiag['lastPlacedInexactCount'] is num
         ? (_adhanDiag['lastPlacedInexactCount'] as num).toInt()
         : 0;
-    return ParadiseSection(
-      title: 'الأذان والتنبيهات',
-      child: CalmCard(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerLow,
+    return CalmCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: scheme.outlineVariant),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(18),
+              child: InkWell(
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: scheme.outlineVariant),
-              ),
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(18),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(18),
-                  onTap: () => _showAdhanSkinGallery(settings),
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Row(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: SizedBox(
-                            width: 72,
-                            height: 96,
-                            child: Image.asset(
-                              adhanSkin.imageAsset.startsWith('/')
-                                  ? adhanSkin.imageAsset.substring(1)
-                                  : adhanSkin.imageAsset,
-                              fit: BoxFit.cover,
-                              cacheWidth: 320,
-                              errorBuilder: (_, __, ___) => ColoredBox(
-                                color: scheme.surfaceContainerHighest,
-                                child: Icon(
-                                  Icons.landscape_rounded,
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                onTap: () => _showAdhanSkinGallery(settings),
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: SizedBox(
+                          width: 72,
+                          height: 96,
+                          child: Image.asset(
+                            adhanSkin.imageAsset.startsWith('/')
+                                ? adhanSkin.imageAsset.substring(1)
+                                : adhanSkin.imageAsset,
+                            fit: BoxFit.cover,
+                            cacheWidth: 320,
+                            errorBuilder: (_, __, ___) => ColoredBox(
+                              color: scheme.surfaceContainerHighest,
+                              child: Icon(
+                                Icons.landscape_rounded,
+                                color: scheme.onSurfaceVariant,
                               ),
                             ),
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'خلفية منبه الأذان',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'خلفية منبه الأذان',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: scheme.onSurfaceVariant,
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                adhanSkin.name,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              adhanSkin.name,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '15 خلفية مضمّنة وتعمل دون إنترنت · اضغط للاستكشاف',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '15 خلفية مضمّنة وتعمل دون إنترنت · اضغط للاستكشاف',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                        Icon(
-                          Icons.chevron_left_rounded,
-                          color: adhanSkin.accentColor,
-                        ),
-                      ],
-                    ),
+                      ),
+                      Icon(
+                        Icons.chevron_left_rounded,
+                        color: adhanSkin.accentColor,
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: 14),
-            _buildDropdownField<String>(
-              context: context,
-              title: 'صوت الأذان',
-              value: const ['madinah', 'makkah', 'aqsa', 'cairo', 'afasy']
-                      .contains(settings.adhanVoice)
-                  ? settings.adhanVoice
-                  : 'madinah',
-              items: const [
-                DropdownMenuItem(
-                    value: 'madinah', child: Text('أذان المدينة المنورة')),
-                DropdownMenuItem(
-                    value: 'makkah', child: Text('أذان مكة المكرمة')),
-                DropdownMenuItem(
-                    value: 'aqsa', child: Text('أذان المسجد الأقصى')),
-                DropdownMenuItem(
-                    value: 'cairo', child: Text('أذان مساجد القاهرة')),
-                DropdownMenuItem(value: 'afasy', child: Text('مشاري العفاسي')),
-              ],
-              onChanged: (value) {
-                if (value != null) settings.setAdhanVoice(value);
-              },
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => AdhanAlarmScreen(
-                      prayerName: 'الفجر (معاينة)',
-                      voiceId: settings.adhanVoice,
-                      useNativeService: FirdawsNativeService().isAndroid,
-                      skinId: settings.adhanSkinId,
-                      onSkinSelected: settings.setAdhanSkin,
-                    ),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.volume_up_outlined),
-              label: const Text('تشغيل معاينة صوت الأذان'),
-            ),
-            if (FirdawsNativeService().isAndroid) ...[
-              OutlinedButton.icon(
-                onPressed: _testAlarmScheduled
-                    ? null
-                    : () => _scheduleTestAdhan(settings),
-                icon: const Icon(Icons.alarm_add_rounded),
-                label: const Text('اختبار منبه بعد دقيقة'),
-              ),
-              if (_testAlarmScheduled)
-                TextButton.icon(
-                  onPressed: _cancelTestAdhan,
-                  icon: const Icon(Icons.alarm_off_rounded),
-                  label: const Text('إلغاء اختبار المنبه'),
-                ),
-              Text(
-                'يستخدم صوت الأذان العام مرة واحدة؛ لا تختبره قرب وقت الصلاة.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
+          ),
+          const SizedBox(height: 14),
+          _buildDropdownField<String>(
+            context: context,
+            title: 'صوت الأذان',
+            value: const ['madinah', 'makkah', 'aqsa', 'cairo', 'afasy']
+                    .contains(settings.adhanVoice)
+                ? settings.adhanVoice
+                : 'madinah',
+            items: const [
+              DropdownMenuItem(
+                  value: 'madinah', child: Text('أذان المدينة المنورة')),
+              DropdownMenuItem(
+                  value: 'makkah', child: Text('أذان مكة المكرمة')),
+              DropdownMenuItem(
+                  value: 'aqsa', child: Text('أذان المسجد الأقصى')),
+              DropdownMenuItem(
+                  value: 'cairo', child: Text('أذان مساجد القاهرة')),
+              DropdownMenuItem(value: 'afasy', child: Text('مشاري العفاسي')),
             ],
-            const CalmDivider(),
-            _buildPrayerAlarmControls(context, settings),
-            const SizedBox(height: 8),
+            onChanged: (value) {
+              if (value != null) settings.setAdhanVoice(value);
+            },
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => AdhanAlarmScreen(
+                    prayerName: 'الفجر (معاينة)',
+                    voiceId: settings.adhanVoice,
+                    useNativeService: FirdawsNativeService().isAndroid,
+                    skinId: settings.adhanSkinId,
+                    onSkinSelected: settings.setAdhanSkin,
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.volume_up_outlined),
+            label: const Text('تشغيل معاينة صوت الأذان'),
+          ),
+          if (FirdawsNativeService().isAndroid) ...[
+            OutlinedButton.icon(
+              onPressed: _testAlarmScheduled
+                  ? null
+                  : () => _scheduleTestAdhan(settings),
+              icon: const Icon(Icons.alarm_add_rounded),
+              label: const Text('اختبار منبه بعد دقيقة'),
+            ),
+            if (_testAlarmScheduled)
+              TextButton.icon(
+                onPressed: _cancelTestAdhan,
+                icon: const Icon(Icons.alarm_off_rounded),
+                label: const Text('إلغاء اختبار المنبه'),
+              ),
             Text(
-              capabilities.userNotice,
-              softWrap: true,
+              'يستخدم صوت الأذان العام مرة واحدة؛ لا تختبره قرب وقت الصلاة.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
-                height: 1.45,
               ),
             ),
-            const CalmDivider(),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('تذكير قبل الأذان'),
-              subtitle: Text(
-                capabilities.supportsLocalNotifications
-                    ? 'قبل دخول الوقت بـ ${_arabicDigits(settings.preAdhanReminderMinutes)} دقيقة'
-                    : 'غير متاح في نسخة الويب؛ لا يعمل حتى مع بقاء الصفحة مفتوحة',
-              ),
-              value: settings.playPreAdhanReminder,
-              onChanged: capabilities.supportsLocalNotifications
-                  ? settings.setPreAdhanReminder
-                  : null,
+          ],
+          const CalmDivider(),
+          _buildPrayerAlarmControls(context, settings),
+          const SizedBox(height: 8),
+          Text(
+            capabilities.userNotice,
+            softWrap: true,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.45,
             ),
-            if (settings.playPreAdhanReminder &&
-                capabilities.supportsLocalNotifications) ...[
-              Row(
-                children: [
-                  const Expanded(child: Text('مدة التذكير قبل الصلاة')),
-                  Text(
-                      '${_arabicDigits(settings.preAdhanReminderMinutes)} دقيقة'),
-                ],
-              ),
-              Slider(
-                value: settings.preAdhanReminderMinutes.toDouble(),
-                min: 5,
-                max: 60,
-                divisions: 11,
-                label:
-                    '${_arabicDigits(settings.preAdhanReminderMinutes)} دقيقة',
-                onChanged: (value) =>
-                    settings.setPreAdhanReminderMinutes(value.round()),
-              ),
-            ],
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('الصامت التلقائي أثناء الصلاة'),
-              subtitle: const Text('كتم رنين الهاتف لمدة ٣٠ دقيقة بعد الأذان'),
-              value: settings.autoMuteDuringPrayer,
-              onChanged: settings.setAutoMute,
+          ),
+          const CalmDivider(),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('تذكير قبل الأذان'),
+            subtitle: Text(
+              capabilities.supportsLocalNotifications
+                  ? 'قبل دخول الوقت بـ ${_arabicDigits(settings.preAdhanReminderMinutes)} دقيقة'
+                  : 'غير متاح في نسخة الويب؛ لا يعمل حتى مع بقاء الصفحة مفتوحة',
             ),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(bottom: 8),
-              leading: const CalmIconBadge(
-                Icons.notifications_active_outlined,
-                size: 40,
-              ),
-              title: const Text('حالة التنبيهات'),
-              subtitle: Text(
-                _isLoadingDiagnostics
-                    ? 'جارٍ التحقق من إعدادات الجهاز'
-                    : _adhanDiag['supported'] == false
-                        ? 'الفحص غير مدعوم على ${capabilities.platformLabel}'
-                        : _adhanDiag.isEmpty
-                            ? _diagnosticsError != null
-                                ? 'تعذّر الفحص · اضغط لإعادة المحاولة'
-                                : 'لم تُفحص الحالة بعد'
-                            : capabilities.supportsNativeAdhanAlarm &&
-                                    storedFutureCount != null
-                                ? '$storedFutureCount مواعيد محفوظة للمستقبل'
-                                : '${_adhanDiag['scheduledCount'] ?? 0} إشعارات معلّقة',
-              ),
+            value: settings.playPreAdhanReminder,
+            onChanged: capabilities.supportsLocalNotifications
+                ? settings.setPreAdhanReminder
+                : null,
+          ),
+          if (settings.playPreAdhanReminder &&
+              capabilities.supportsLocalNotifications) ...[
+            Row(
               children: [
-                if (_isLoadingDiagnostics)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        SizedBox(width: 12),
-                        Expanded(child: Text('جارٍ فحص حالة التنبيهات…')),
-                      ],
-                    ),
-                  )
-                else if (_adhanDiag['supported'] == false)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.fromSTEB(0, 4, 0, 10),
-                    child: Text(
-                      capabilities.userNotice,
-                      softWrap: true,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                        height: 1.5,
+                const Expanded(child: Text('مدة التذكير قبل الصلاة')),
+                Text(
+                    '${_arabicDigits(settings.preAdhanReminderMinutes)} دقيقة'),
+              ],
+            ),
+            Slider(
+              value: settings.preAdhanReminderMinutes.toDouble(),
+              min: 5,
+              max: 60,
+              divisions: 11,
+              label: '${_arabicDigits(settings.preAdhanReminderMinutes)} دقيقة',
+              onChanged: (value) =>
+                  settings.setPreAdhanReminderMinutes(value.round()),
+            ),
+          ],
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('الصامت التلقائي أثناء الصلاة'),
+            subtitle: const Text('كتم رنين الهاتف لمدة ٣٠ دقيقة بعد الأذان'),
+            value: settings.autoMuteDuringPrayer,
+            onChanged: settings.setAutoMute,
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            leading: const CalmIconBadge(
+              Icons.notifications_active_outlined,
+              size: 40,
+            ),
+            title: const Text('حالة التنبيهات'),
+            subtitle: Text(
+              _isLoadingDiagnostics
+                  ? 'جارٍ التحقق من إعدادات الجهاز'
+                  : _adhanDiag['supported'] == false
+                      ? 'الفحص غير مدعوم على ${capabilities.platformLabel}'
+                      : _adhanDiag.isEmpty
+                          ? _diagnosticsError != null
+                              ? 'تعذّر الفحص · اضغط لإعادة المحاولة'
+                              : 'لم تُفحص الحالة بعد'
+                          : capabilities.supportsNativeAdhanAlarm &&
+                                  storedFutureCount != null
+                              ? '$storedFutureCount مواعيد محفوظة للمستقبل'
+                              : '${_adhanDiag['scheduledCount'] ?? 0} إشعارات معلّقة',
+            ),
+            children: [
+              if (_isLoadingDiagnostics)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
                       ),
+                      SizedBox(width: 12),
+                      Expanded(child: Text('جارٍ فحص حالة التنبيهات…')),
+                    ],
+                  ),
+                )
+              else if (_adhanDiag['supported'] == false)
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(0, 4, 0, 10),
+                  child: Text(
+                    capabilities.userNotice,
+                    softWrap: true,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      height: 1.5,
                     ),
-                  )
-                else if (_adhanDiag.isEmpty)
-                  _buildDiagnosticUnavailable(context)
-                else ...[
+                  ),
+                )
+              else if (_adhanDiag.isEmpty)
+                _buildDiagnosticUnavailable(context)
+              else ...[
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(bottom: 12),
+                  child: Text(
+                    'توضح العلامات حالة صلاحيات الجهاز. إذا ظهرت حالة تحتاج إجراءً، استخدم الزر المناسب أدناه ثم أعد فحصها.',
+                    softWrap: true,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+                if (capabilities.supportsNativeAdhanAlarm &&
+                    (storedFutureCount != null || lastPlacedCount != null))
                   Padding(
                     padding: const EdgeInsetsDirectional.only(bottom: 12),
                     child: Text(
-                      'توضح العلامات حالة صلاحيات الجهاز. إذا ظهرت حالة تحتاج إجراءً، استخدم الزر المناسب أدناه ثم أعد فحصها.',
+                      [
+                        if (storedFutureCount != null)
+                          'المواعيد المحفوظة للمستقبل: $storedFutureCount.',
+                        if (lastPlacedCount != null)
+                          'في آخر محاولة جدولة، ثبّت النظام $lastPlacedCount '
+                              'منبهاً ($lastPlacedExactCount دقيق، '
+                              '$lastPlacedInexactCount غير دقيق).',
+                      ].join(' '),
                       softWrap: true,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -1517,122 +1712,101 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                   ),
-                  if (capabilities.supportsNativeAdhanAlarm &&
-                      (storedFutureCount != null || lastPlacedCount != null))
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(bottom: 12),
-                      child: Text(
-                        [
-                          if (storedFutureCount != null)
-                            'المواعيد المحفوظة للمستقبل: $storedFutureCount.',
-                          if (lastPlacedCount != null)
-                            'في آخر محاولة جدولة، ثبّت النظام $lastPlacedCount '
-                                'منبهاً ($lastPlacedExactCount دقيق، '
-                                '$lastPlacedInexactCount غير دقيق).',
-                        ].join(' '),
-                        softWrap: true,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                          height: 1.5,
-                        ),
-                      ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _diagPill(
+                      'إشعارات النظام',
+                      _adhanDiag['notificationsEnabled'] == true,
+                      enabledLabel: 'مسموح بها',
+                      disabledLabel: 'تحتاج إذناً',
                     ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
+                    if (_adhanDiag['canDrawOverlays'] is bool)
                       _diagPill(
-                        'إشعارات النظام',
-                        _adhanDiag['notificationsEnabled'] == true,
-                        enabledLabel: 'مسموح بها',
-                        disabledLabel: 'تحتاج إذناً',
+                        'الظهور فوق التطبيقات',
+                        _adhanDiag['canDrawOverlays'] == true,
+                        enabledLabel: 'مسموح',
+                        disabledLabel: 'يحتاج إذناً',
                       ),
-                      if (_adhanDiag['canDrawOverlays'] is bool)
-                        _diagPill(
-                          'الظهور فوق التطبيقات',
-                          _adhanDiag['canDrawOverlays'] == true,
-                          enabledLabel: 'مسموح',
-                          disabledLabel: 'يحتاج إذناً',
-                        ),
-                      if (_adhanDiag['canScheduleExactAlarms'] is bool)
-                        _diagPill(
-                          'المنبه الدقيق',
-                          _adhanDiag['canScheduleExactAlarms'] == true,
-                          enabledLabel: 'مسموح',
-                          disabledLabel: 'يحتاج إذناً',
-                        ),
-                      if (_adhanDiag['ignoringBatteryOptimizations'] is bool)
-                        _diagPill(
-                          'استثناء البطارية',
-                          _adhanDiag['ignoringBatteryOptimizations'] == true,
-                          enabledLabel: 'مفعّل',
-                          disabledLabel: 'غير مفعّل',
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      if (_adhanDiag['notificationsEnabled'] == false)
-                        OutlinedButton(
-                          onPressed: () async {
-                            await NotificationService()
-                                .requestReminderPermissions();
-                            settings.syncAllNotifications();
-                            await Future<void>.delayed(
-                              const Duration(milliseconds: 600),
-                            );
-                            await _loadDiagnostics();
-                          },
-                          child: const Text('طلب صلاحية الإشعارات والمنبه'),
-                        ),
-                      if (capabilities.supportsExactAlarms &&
-                          _adhanDiag['canScheduleExactAlarms'] == false)
-                        OutlinedButton(
-                          onPressed: () async {
-                            await FirdawsNativeService()
-                                .requestExactAlarmPermission();
-                            await Future<void>.delayed(
-                              const Duration(milliseconds: 600),
-                            );
-                            await _loadDiagnostics();
-                          },
-                          child: const Text('تفعيل المنبه الدقيق'),
-                        ),
-                      if (capabilities.supportsBatteryOptimizationDiagnostics &&
-                          _adhanDiag['ignoringBatteryOptimizations'] == false)
-                        OutlinedButton(
-                          onPressed: () async {
-                            await FirdawsNativeService()
-                                .requestBatteryOptimizationExemption();
-                            await Future<void>.delayed(
-                              const Duration(milliseconds: 600),
-                            );
-                            await _loadDiagnostics();
-                          },
-                          child: const Text('استثناء البطارية'),
-                        ),
-                      if (capabilities.supportsLocalNotifications)
-                        TextButton.icon(
-                          onPressed: () async {
-                            settings.syncAllNotifications();
-                            await Future<void>.delayed(
-                              const Duration(milliseconds: 350),
-                            );
-                            await _loadDiagnostics();
-                          },
-                          icon: const Icon(Icons.refresh_rounded),
-                          label: const Text('إعادة جدولة التنبيهات'),
-                        ),
-                    ],
-                  ),
-                ],
+                    if (_adhanDiag['canScheduleExactAlarms'] is bool)
+                      _diagPill(
+                        'المنبه الدقيق',
+                        _adhanDiag['canScheduleExactAlarms'] == true,
+                        enabledLabel: 'مسموح',
+                        disabledLabel: 'يحتاج إذناً',
+                      ),
+                    if (_adhanDiag['ignoringBatteryOptimizations'] is bool)
+                      _diagPill(
+                        'استثناء البطارية',
+                        _adhanDiag['ignoringBatteryOptimizations'] == true,
+                        enabledLabel: 'مفعّل',
+                        disabledLabel: 'غير مفعّل',
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    if (_adhanDiag['notificationsEnabled'] == false)
+                      OutlinedButton(
+                        onPressed: () async {
+                          await NotificationService()
+                              .requestReminderPermissions();
+                          settings.syncAllNotifications();
+                          await Future<void>.delayed(
+                            const Duration(milliseconds: 600),
+                          );
+                          await _loadDiagnostics();
+                        },
+                        child: const Text('طلب صلاحية الإشعارات والمنبه'),
+                      ),
+                    if (capabilities.supportsExactAlarms &&
+                        _adhanDiag['canScheduleExactAlarms'] == false)
+                      OutlinedButton(
+                        onPressed: () async {
+                          await FirdawsNativeService()
+                              .requestExactAlarmPermission();
+                          await Future<void>.delayed(
+                            const Duration(milliseconds: 600),
+                          );
+                          await _loadDiagnostics();
+                        },
+                        child: const Text('تفعيل المنبه الدقيق'),
+                      ),
+                    if (capabilities.supportsBatteryOptimizationDiagnostics &&
+                        _adhanDiag['ignoringBatteryOptimizations'] == false)
+                      OutlinedButton(
+                        onPressed: () async {
+                          await FirdawsNativeService()
+                              .requestBatteryOptimizationExemption();
+                          await Future<void>.delayed(
+                            const Duration(milliseconds: 600),
+                          );
+                          await _loadDiagnostics();
+                        },
+                        child: const Text('استثناء البطارية'),
+                      ),
+                    if (capabilities.supportsLocalNotifications)
+                      TextButton.icon(
+                        onPressed: () async {
+                          settings.syncAllNotifications();
+                          await Future<void>.delayed(
+                            const Duration(milliseconds: 350),
+                          );
+                          await _loadDiagnostics();
+                        },
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('إعادة جدولة التنبيهات'),
+                      ),
+                  ],
+                ),
               ],
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1707,29 +1881,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     BuildContext context,
     FirdawsUserProvider user,
   ) {
-    return ParadiseSection(
-      title: 'الحساب والمحتوى',
-      child: CalmCard(
-        padding: const EdgeInsets.all(8),
-        child: Column(
-          children: [
-            CalmActionTile(
-              icon: Icons.person_outline_rounded,
-              title: 'الملف الشخصي',
-              subtitle: user.profile.hasCustomName
-                  ? user.profile.displayName
-                  : 'اختياري — لا يلزم إدخال بيانات',
-              onTap: () => UserProfileEditorSheet.show(context),
-            ),
-            const CalmDivider(),
-            CalmActionTile(
-              icon: Icons.download_outlined,
-              title: 'التنزيلات والمحتوى الصوتي',
-              subtitle: 'إدارة الملفات المتاحة دون اتصال',
-              onTap: () => showAudioDownloadManagerSheet(context),
-            ),
-          ],
-        ),
+    return CalmCard(
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        children: [
+          CalmActionTile(
+            icon: Icons.person_outline_rounded,
+            title: 'الملف الشخصي',
+            subtitle: user.profile.hasCustomName
+                ? user.profile.displayName
+                : 'اختياري — لا يلزم إدخال بيانات',
+            onTap: () => UserProfileEditorSheet.show(context),
+          ),
+          const CalmDivider(),
+          CalmActionTile(
+            icon: Icons.download_outlined,
+            title: 'التنزيلات والمحتوى الصوتي',
+            subtitle: 'إدارة الملفات المتاحة دون اتصال',
+            onTap: () => showAudioDownloadManagerSheet(context),
+          ),
+        ],
       ),
     );
   }
@@ -1737,73 +1908,70 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildArenaExperienceSection(BuildContext context) {
     final experience = Provider.of<ArenaExperienceProvider?>(context);
     if (experience == null) return const SizedBox.shrink();
-    return ParadiseSection(
-      title: 'تجربة ألعاب الفردوس',
-      child: CalmCard(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Column(
-          children: [
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('اقتراح الصعوبة تلقائياً'),
-              subtitle: const Text(
-                'للمنافس الافتراضي فقط؛ عدة نتائج متتالية، بلا خصم أو عقوبة عند الخسارة.',
+    return CalmCard(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Column(
+        children: [
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('اقتراح الصعوبة تلقائياً'),
+            subtitle: const Text(
+              'للمنافس الافتراضي فقط؛ عدة نتائج متتالية، بلا خصم أو عقوبة عند الخسارة.',
+            ),
+            value: experience.adaptiveDifficultyEnabled,
+            onChanged: experience.setAdaptiveDifficultyEnabled,
+          ),
+          const Divider(height: 1),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('اهتزازات الألعاب'),
+            subtitle: const Text('إعداد مستقل لا يغيّر تنبيهات الصلاة.'),
+            value: experience.gameHapticsEnabled,
+            onChanged: experience.setGameHapticsEnabled,
+          ),
+          const Divider(height: 1),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('المؤثرات البصرية داخل الألعاب'),
+            subtitle: const Text('إيقاف الجسيمات والوميض لتجربة أهدأ.'),
+            value: experience.gameVisualEffectsEnabled,
+            onChanged: experience.setGameVisualEffectsEnabled,
+          ),
+          const SizedBox(height: 6),
+          DropdownButtonFormField<ArenaGraphicsPreference>(
+            value: experience.graphicsPreference,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'جودة الرسوم واستهلاك البطارية',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(
+                value: ArenaGraphicsPreference.automatic,
+                child: Text('تلقائي حسب الجهاز'),
               ),
-              value: experience.adaptiveDifficultyEnabled,
-              onChanged: experience.setAdaptiveDifficultyEnabled,
-            ),
-            const Divider(height: 1),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('اهتزازات الألعاب'),
-              subtitle: const Text('إعداد مستقل لا يغيّر تنبيهات الصلاة.'),
-              value: experience.gameHapticsEnabled,
-              onChanged: experience.setGameHapticsEnabled,
-            ),
-            const Divider(height: 1),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('المؤثرات البصرية داخل الألعاب'),
-              subtitle: const Text('إيقاف الجسيمات والوميض لتجربة أهدأ.'),
-              value: experience.gameVisualEffectsEnabled,
-              onChanged: experience.setGameVisualEffectsEnabled,
-            ),
-            const SizedBox(height: 6),
-            DropdownButtonFormField<ArenaGraphicsPreference>(
-              value: experience.graphicsPreference,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'جودة الرسوم واستهلاك البطارية',
-                border: OutlineInputBorder(),
+              DropdownMenuItem(
+                value: ArenaGraphicsPreference.vivid,
+                child: Text('رسوم أوضح'),
               ),
-              items: const [
-                DropdownMenuItem(
-                  value: ArenaGraphicsPreference.automatic,
-                  child: Text('تلقائي حسب الجهاز'),
+              DropdownMenuItem(
+                value: ArenaGraphicsPreference.batterySaver,
+                child: Text('توفير البطارية'),
+              ),
+            ],
+            onChanged: (value) {
+              if (value != null) experience.setGraphicsPreference(value);
+            },
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'تُحفظ تفضيلات وتحديات الألعاب محلياً. لا توجد سلاسل أيام، ولا تُستخدم الصلاة أو العبادات في الأهداف.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  height: 1.4,
                 ),
-                DropdownMenuItem(
-                  value: ArenaGraphicsPreference.vivid,
-                  child: Text('رسوم أوضح'),
-                ),
-                DropdownMenuItem(
-                  value: ArenaGraphicsPreference.batterySaver,
-                  child: Text('توفير البطارية'),
-                ),
-              ],
-              onChanged: (value) {
-                if (value != null) experience.setGraphicsPreference(value);
-              },
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'تُحفظ تفضيلات وتحديات الألعاب محلياً. لا توجد سلاسل أيام، ولا تُستخدم الصلاة أو العبادات في الأهداف.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    height: 1.4,
-                  ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1812,71 +1980,68 @@ class _SettingsScreenState extends State<SettingsScreen> {
     BuildContext context,
     SettingsProvider settings,
   ) {
-    return ParadiseSection(
-      title: 'تخصيصات إضافية',
-      child: CalmCard(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Column(
-          children: [
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('المؤثرات الصوتية للألعاب'),
-              subtitle: const Text('أصوات النقاط والنتائج داخل المسابقات'),
-              value: settings.gameSfxEnabled,
-              onChanged: settings.setGameSfxEnabled,
-            ),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(bottom: 8),
-              leading: const CalmIconBadge(Icons.tune_rounded, size: 40),
-              title: const Text('تفضيلات المؤثرات'),
-              subtitle: const Text('تحكم بتأثيرات اللمس والخلفية'),
-              children: [
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('تأثيرات اللمس'),
-                  value: settings.touchEffectsEnabled,
-                  onChanged: settings.setTouchEffectsEnabled,
-                ),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('تبديل تأثير اللمس تلقائياً'),
-                  value: settings.touchEffectsAutoCycle,
-                  onChanged: settings.setTouchEffectsAutoCycle,
-                ),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('لمعان الخلفية'),
-                  value: settings.ambientSparklesEnabled,
-                  onChanged: settings.setAmbientSparklesEnabled,
-                ),
-              ],
-            ),
-            if (FirdawsNativeService().isAndroid) ...[
-              const CalmDivider(),
-              CalmActionTile(
-                icon: Icons.widgets_outlined,
-                title: 'ويدجت مواقيت الصلاة',
-                subtitle: 'إظهار الصلاة القادمة على الشاشة الرئيسية',
-                onTap: () => showDialog<void>(
-                  context: context,
-                  builder: (dialogContext) => AlertDialog(
-                    title: const Text('إضافة ويدجت الفردوس'),
-                    content: const Text(
-                      'اضغط مطولًا على مساحة فارغة في الشاشة الرئيسية، ثم اختر «الأدوات» واسحب «الفردوس — مواقيت الصلاة». تتحدث بياناتها عند تغيير المدينة أو طريقة الحساب، ويمكن الضغط عليها لفتح التطبيق.',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(dialogContext),
-                        child: const Text('حسنًا'),
-                      ),
-                    ],
-                  ),
-                ),
+    return CalmCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(
+        children: [
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('المؤثرات الصوتية للألعاب'),
+            subtitle: const Text('أصوات النقاط والنتائج داخل المسابقات'),
+            value: settings.gameSfxEnabled,
+            onChanged: settings.setGameSfxEnabled,
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            leading: const CalmIconBadge(Icons.tune_rounded, size: 40),
+            title: const Text('تفضيلات المؤثرات'),
+            subtitle: const Text('تحكم بتأثيرات اللمس والخلفية'),
+            children: [
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('تأثيرات اللمس'),
+                value: settings.touchEffectsEnabled,
+                onChanged: settings.setTouchEffectsEnabled,
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('تبديل تأثير اللمس تلقائياً'),
+                value: settings.touchEffectsAutoCycle,
+                onChanged: settings.setTouchEffectsAutoCycle,
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('لمعان الخلفية'),
+                value: settings.ambientSparklesEnabled,
+                onChanged: settings.setAmbientSparklesEnabled,
               ),
             ],
+          ),
+          if (FirdawsNativeService().isAndroid) ...[
+            const CalmDivider(),
+            CalmActionTile(
+              icon: Icons.widgets_outlined,
+              title: 'ويدجت مواقيت الصلاة',
+              subtitle: 'إظهار الصلاة القادمة على الشاشة الرئيسية',
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (dialogContext) => AlertDialog(
+                  title: const Text('إضافة ويدجت الفردوس'),
+                  content: const Text(
+                    'اضغط مطولًا على مساحة فارغة في الشاشة الرئيسية، ثم اختر «الأدوات» واسحب «الفردوس — مواقيت الصلاة». تتحدث بياناتها عند تغيير المدينة أو طريقة الحساب، ويمكن الضغط عليها لفتح التطبيق.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialogContext),
+                      child: const Text('حسنًا'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -2008,4 +2173,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
+}
+
+class _SettingsSectionDefinition {
+  const _SettingsSectionDefinition({
+    required this.id,
+    required this.title,
+    required this.icon,
+    required this.keywords,
+    required this.builder,
+    this.initiallyExpanded = true,
+  });
+
+  final String id;
+  final String title;
+  final IconData icon;
+  final List<String> keywords;
+  final Widget Function() builder;
+  final bool initiallyExpanded;
 }

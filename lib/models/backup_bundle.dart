@@ -69,6 +69,8 @@ class BackupBundle {
       'firdaws_best_streak',
       'firdaws_game_journey_v1',
       'firdaws_arena_experience_v1',
+      'firdaws_arena_favorite_ids_v1',
+      'firdaws_arena_recent_ids_v1',
       'hasanat_balance_v1',
       'hasanat_lifetime_v1',
       'hasanat_owned_skins_v1',
@@ -120,6 +122,8 @@ class BackupBundle {
       'offset_maghrib',
       'offset_isha',
       'quran_khatma_auto_record_on_save_v1',
+      'quran_focus_reading_mode',
+      'home_shortcuts_selection_v1',
     },
   };
 
@@ -142,6 +146,8 @@ class BackupBundle {
     'firdaws_best_streak': BackupValueKind.integer,
     'firdaws_game_journey_v1': BackupValueKind.string,
     'firdaws_arena_experience_v1': BackupValueKind.string,
+    'firdaws_arena_favorite_ids_v1': BackupValueKind.stringList,
+    'firdaws_arena_recent_ids_v1': BackupValueKind.stringList,
     // Hasanat game progress; internal snapshot intentionally omitted.
     'hasanat_balance_v1': BackupValueKind.integer,
     'hasanat_lifetime_v1': BackupValueKind.integer,
@@ -173,6 +179,8 @@ class BackupBundle {
     'quran_wird_today_v1': BackupValueKind.string,
     'quran_khatma_plan_v1': BackupValueKind.string,
     'quran_khatma_auto_record_on_save_v1': BackupValueKind.boolean,
+    'quran_focus_reading_mode': BackupValueKind.boolean,
+    'home_shortcuts_selection_v1': BackupValueKind.stringList,
     // Non-sensitive presentation/accessibility/prayer-calculation settings.
     'calc_method': BackupValueKind.integer,
     'madhab': BackupValueKind.integer,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import '../models/arena_game_models.dart';
 import '../models/arena_games_catalog.dart';
 import '../models/events_missions_catalog.dart';
 import '../providers/hasanat_provider.dart';
+import '../services/arena_library_store.dart';
 import '../widgets/calm_ui.dart';
 import '../widgets/games/gfx/arena_4k_stage_compositor.dart';
 import '../widgets/paradise_ui.dart';
@@ -37,7 +39,12 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
   String _selectedCategory = 'الكل';
   ArenaEngineType? _selectedEngine;
   bool _showAllGames = false;
+  bool _showFavoritesOnly = false;
   late ArenaPlayMode _preferredMode;
+  final ArenaLibraryStore _libraryStore = ArenaLibraryStore();
+  late final Future<void> _libraryReadyFuture;
+  Set<String> _favoriteIds = const {};
+  List<String> _recentIds = const [];
   late final List<ArenaEngineType> _featuredEngineTypes = ArenaGamesCatalog
       .featuredGames
       .map((destination) => destination.definition?.engineType)
@@ -49,6 +56,19 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
   void initState() {
     super.initState();
     _preferredMode = widget.initialPlayMode;
+    _libraryReadyFuture = _loadLibrary();
+  }
+
+  Future<void> _loadLibrary() async {
+    await _libraryStore.init(
+      validIds:
+          ArenaGamesCatalog.featuredGames.map((destination) => destination.id),
+    );
+    if (!mounted) return;
+    setState(() {
+      _favoriteIds = _libraryStore.favoriteIds;
+      _recentIds = _libraryStore.recentIds;
+    });
   }
 
   @override
@@ -77,6 +97,9 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
           destination.category != _selectedCategory) {
         return false;
       }
+      if (_showFavoritesOnly && !_favoriteIds.contains(destination.id)) {
+        return false;
+      }
       if (_selectedEngine != null && game?.engineType != _selectedEngine) {
         return false;
       }
@@ -96,6 +119,7 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
   }
 
   void _openGame(ArenaGameDefinition game) {
+    unawaited(_recordRecent(game.id));
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ArenaGamePlayScreen(
@@ -119,6 +143,7 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
     if (game != null) {
       _openGame(game);
     } else {
+      unawaited(_recordRecent(destination.id));
       _openScreen(const MillionaireQuizScreen());
     }
   }
@@ -135,9 +160,34 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
       _searchCtrl.clear();
       _selectedCategory = 'الكل';
       _selectedEngine = null;
+      _showFavoritesOnly = false;
       _showAllGames = true;
     });
   }
+
+  Future<void> _recordRecent(String id) async {
+    await _libraryReadyFuture;
+    final recentIds = await _libraryStore.recordRecent(id);
+    if (!mounted) return;
+    setState(() => _recentIds = recentIds);
+  }
+
+  Future<void> _toggleFavorite(String id) async {
+    await _libraryReadyFuture;
+    if (!mounted) return;
+    await _libraryStore.toggleFavorite(id);
+    if (!mounted) return;
+    setState(() => _favoriteIds = _libraryStore.favoriteIds);
+  }
+
+  List<ArenaFeaturedGame> get _recentGames => [
+        for (final id in _recentIds)
+          ...ArenaGamesCatalog.featuredGames.where((game) => game.id == id),
+      ];
+
+  List<ArenaFeaturedGame> get _favoriteGames => ArenaGamesCatalog.featuredGames
+      .where((destination) => _favoriteIds.contains(destination.id))
+      .toList(growable: false);
 
   @override
   Widget build(BuildContext context) {
@@ -224,10 +274,15 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
           const SliverToBoxAdapter(child: SizedBox(height: 26)),
           SliverToBoxAdapter(
               child: _buildSearchAndFilters(context, categories)),
+          if (_recentGames.isNotEmpty) ...[
+            const SliverToBoxAdapter(child: SizedBox(height: 20)),
+            SliverToBoxAdapter(child: _buildRecentSection(context)),
+          ],
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
           SliverToBoxAdapter(
             child: ParadiseSection(
-              title: 'الألعاب المختارة',
+              title:
+                  _showFavoritesOnly ? 'الألعاب المفضلة' : 'الألعاب المختارة',
               action: TextButton.icon(
                 onPressed: _openRandomGame,
                 icon: const Icon(Icons.shuffle_rounded, size: 19),
@@ -343,7 +398,124 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
   bool get _hasActiveFilters =>
       _searchQuery.trim().isNotEmpty ||
       _selectedCategory != 'الكل' ||
-      _selectedEngine != null;
+      _selectedEngine != null ||
+      _showFavoritesOnly;
+
+  Widget _buildRecentSection(BuildContext context) {
+    final recentGames = _recentGames;
+    return ParadiseSection(
+      title: 'آخر الألعاب',
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 860
+              ? 3
+              : (constraints.maxWidth >= 560 ? 2 : 1);
+          const gap = 12.0;
+          final tileWidth =
+              (constraints.maxWidth - gap * (columns - 1)) / columns;
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final destination in recentGames)
+                SizedBox(
+                  width: tileWidth,
+                  child: _buildRecentGameCard(context, destination),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildRecentGameCard(
+    BuildContext context,
+    ArenaFeaturedGame destination,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Material(
+      color: scheme.surface,
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openFeaturedGame(destination),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 86),
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 11, 8, 11),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: scheme.outlineVariant.withOpacity(.76)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  destination.definition?.engineType.icon ??
+                      Icons.quiz_outlined,
+                  color: scheme.onPrimaryContainer,
+                  size: 21,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      destination.title,
+                      softWrap: true,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      destination.category,
+                      softWrap: true,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                key: ValueKey('arena-recent-favorite-${destination.id}'),
+                tooltip: _favoriteIds.contains(destination.id)
+                    ? 'إزالة من المفضلة'
+                    : 'إضافة إلى المفضلة',
+                onPressed: () => _toggleFavorite(destination.id),
+                icon: Icon(
+                  _favoriteIds.contains(destination.id)
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
+                  color: _favoriteIds.contains(destination.id)
+                      ? scheme.error
+                      : scheme.primary,
+                ),
+              ),
+              Icon(Icons.arrow_back_ios_new_rounded,
+                  size: 15, color: scheme.primary),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _buildOverview(BuildContext context) {
     final modes = _modeLabels;
@@ -693,6 +865,28 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
                   ),
               ],
             ),
+            const SizedBox(height: 16),
+            _FilterShelf(
+              title: 'مكتبتك',
+              description: 'احتفظ بتجاربك المحببة وارجع إلى آخر ما فتحت.',
+              children: [
+                ParadiseChip(
+                  label: 'كل الألعاب',
+                  icon: Icons.apps_rounded,
+                  selected: !_showFavoritesOnly,
+                  onTap: () => setState(() => _showFavoritesOnly = false),
+                ),
+                ParadiseChip(
+                  label: 'المفضلة (${_favoriteGames.length})',
+                  icon: Icons.favorite_border_rounded,
+                  selected: _showFavoritesOnly,
+                  onTap: () => setState(() {
+                    _showFavoritesOnly = true;
+                    _showAllGames = true;
+                  }),
+                ),
+              ],
+            ),
           ],
         ),
       ),
@@ -701,6 +895,7 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
 
   Widget _buildEmptyResults(BuildContext context) {
     final theme = Theme.of(context);
+    final favoritesEmpty = _showFavoritesOnly && _favoriteGames.isEmpty;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 28),
       decoration: BoxDecoration(
@@ -710,16 +905,24 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
       ),
       child: Column(
         children: [
-          const CalmEmptyState(
-            icon: Icons.travel_explore_rounded,
-            title: 'لم نعثر على لعبة بهذا الوصف',
-            subtitle: 'جرّب اسمًا آخر أو أعد ضبط الفئة ومحرك اللعب.',
+          CalmEmptyState(
+            icon: favoritesEmpty
+                ? Icons.favorite_border_rounded
+                : Icons.travel_explore_rounded,
+            title: favoritesEmpty
+                ? 'لم تضف ألعابًا إلى المفضلة بعد'
+                : 'لم نعثر على لعبة بهذا الوصف',
+            subtitle: favoritesEmpty
+                ? 'اضغط رمز القلب على أي بطاقة لتظهر هنا وتبقى محفوظة على جهازك.'
+                : 'جرّب اسمًا آخر أو أعد ضبط الفئة ومحرك اللعب.',
           ),
           const SizedBox(height: 6),
           FilledButton.icon(
             onPressed: _clearFilters,
             icon: const Icon(Icons.restart_alt_rounded),
-            label: const Text('عرض التجارب الست المختارة'),
+            label: Text(
+              favoritesEmpty ? 'عرض كل الألعاب' : 'عرض التجارب الست المختارة',
+            ),
           ),
         ],
       ),
@@ -731,7 +934,9 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
     ArenaFeaturedGame destination,
   ) {
     final game = destination.definition;
-    if (game != null) return _buildGameCard(context, game);
+    if (game != null) {
+      return _buildGameCard(context, game, destination.id);
+    }
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -785,6 +990,7 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
                         icon: Icons.workspace_premium_outlined,
                       ),
                     ),
+                    _buildFavoriteButton(context, destination.id),
                   ],
                 ),
               ),
@@ -843,7 +1049,11 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
     );
   }
 
-  Widget _buildGameCard(BuildContext context, ArenaGameDefinition game) {
+  Widget _buildGameCard(
+    BuildContext context,
+    ArenaGameDefinition game,
+    String destinationId,
+  ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final coverAsset = Arena4KStageAssets.backdropForGame(game);
@@ -899,6 +1109,7 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
                         icon: Icons.flag_outlined,
                       ),
                     ),
+                    _buildFavoriteButton(context, destinationId),
                     PositionedDirectional(
                       bottom: 12,
                       start: 13,
@@ -981,6 +1192,28 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFavoriteButton(BuildContext context, String destinationId) {
+    final scheme = Theme.of(context).colorScheme;
+    final selected = _favoriteIds.contains(destinationId);
+    return PositionedDirectional(
+      top: 7,
+      end: 7,
+      child: Material(
+        color: scheme.surface.withOpacity(.92),
+        shape: const CircleBorder(),
+        child: IconButton(
+          key: ValueKey('arena-favorite-$destinationId'),
+          tooltip: selected ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة',
+          onPressed: () => _toggleFavorite(destinationId),
+          icon: Icon(
+            selected ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+            color: selected ? scheme.error : scheme.primary,
           ),
         ),
       ),

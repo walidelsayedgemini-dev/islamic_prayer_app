@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../models/backup_bundle.dart';
 import '../services/backup_service.dart';
+import '../widgets/backup_restore_result.dart';
 import '../widgets/calm_ui.dart';
 
 class BackupScreen extends StatefulWidget {
@@ -25,6 +26,9 @@ class _BackupScreenState extends State<BackupScreen> {
   DateTime? _lastBackup;
   bool _reminderEnabled = false;
   bool _loadedBackupInfo = false;
+  BackupRestoreReport? _restoreReport;
+  Set<BackupCategory> _restoreCategories = const {};
+  final GlobalKey _restoreResultKey = GlobalKey();
 
   @override
   void initState() {
@@ -66,6 +70,13 @@ class _BackupScreenState extends State<BackupScreen> {
       : _selectedCategories
           .map((category) => BackupBundle.categoryLabels[category]!)
           .join('، ');
+
+  Set<BackupCategory> _categoriesFor(BackupInspection preview) {
+    return {
+      for (final key in preview.bundle.values.keys)
+        if (BackupBundle.categoryForKey(key) case final category?) category,
+    };
+  }
 
   Future<bool> _confirmPlaintextExport() async {
     return await showDialog<bool>(
@@ -238,14 +249,39 @@ class _BackupScreenState extends State<BackupScreen> {
     return accepted;
   }
 
+  void _showRestoreResult(BackupRestoreReport report,
+      {Set<BackupCategory> categories = const {}}) {
+    setState(() {
+      _restoreReport = report;
+      _restoreCategories = categories;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final resultContext = _restoreResultKey.currentContext;
+      if (resultContext != null) {
+        Scrollable.ensureVisible(resultContext,
+            alignment: .1, duration: const Duration(milliseconds: 250));
+      }
+    });
+  }
+
   Future<void> _import() async {
     final raw = _controller.text.trim();
     if (raw.isEmpty) {
+      _showRestoreResult(const BackupRestoreReport(
+        restoredCount: 0,
+        attemptedCount: 0,
+        failure: 'الصق نص النسخة الاحتياطية أولاً.',
+      ));
       _snack('الصق نص النسخة الاحتياطية أولاً.');
       return;
     }
 
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _restoreReport = null;
+      _restoreCategories = const {};
+    });
     try {
       // Validate the complete JSON, schema, allowlist and encrypted MAC before
       // presenting the confirmation step or writing any preference.
@@ -262,10 +298,11 @@ class _BackupScreenState extends State<BackupScreen> {
 
       final report = await BackupService.restorePreview(preview);
       if (!mounted) return;
+      _showRestoreResult(report, categories: _categoriesFor(preview));
       if (report.succeeded) {
-        _snack(
-          'تم تحديث ${report.restoredCount} تفضيلاً محلياً. أغلق التطبيق وأعد فتحه لتحديث حالة المزوّدات المحفوظة في الذاكرة.',
-        );
+        _snack(report.restoredCount == 0
+            ? 'لم تُستعد أي قيمة؛ النسخة لا تحتوي مفاتيح قابلة للاستعادة.'
+            : 'تم تحديث ${report.restoredCount} تفضيلاً محلياً. أغلق التطبيق وأعد فتحه لتحديث حالة المزوّدات المحفوظة في الذاكرة.');
       } else if (report.rollbackFailures.isEmpty) {
         _snack(
           'فشلت الكتابة؛ جرت محاولة إعادة القيم السابقة. لا يضمن SharedPreferences ذرية العملية. ${report.failure}',
@@ -276,6 +313,12 @@ class _BackupScreenState extends State<BackupScreen> {
         );
       }
     } catch (error) {
+      if (!mounted) return;
+      _showRestoreResult(BackupRestoreReport(
+        restoredCount: 0,
+        attemptedCount: 0,
+        failure: _errorText(error),
+      ));
       _snack(_errorText(error));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -494,6 +537,15 @@ class _BackupScreenState extends State<BackupScreen> {
             if (_busy) ...[
               const SizedBox(height: 14),
               const Center(child: CircularProgressIndicator()),
+            ],
+            if (_restoreReport != null) ...[
+              const SizedBox(height: 14),
+              BackupRestoreResultCard(
+                key: _restoreResultKey,
+                report: _restoreReport!,
+                categories: _restoreCategories,
+                onReturnToApp: () => Navigator.of(context).maybePop(),
+              ),
             ],
           ],
         ),
