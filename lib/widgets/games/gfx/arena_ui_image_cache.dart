@@ -11,6 +11,7 @@ import 'package:flutter/material.dart'
         ImageStreamListener,
         ImageInfo;
 import 'package:flutter/services.dart';
+import '../../../providers/data_saver_provider.dart';
 
 /// Shared bounded image cache used by game painters and scene compositors.
 /// Images are decoded once per asset/target width and evicted least-recently-used.
@@ -65,6 +66,11 @@ class ArenaUiImageCache {
     }
     final pending = _inFlight[key];
     if (pending != null) return pending;
+
+    if (assetPath.startsWith('/manus-storage/') &&
+        DataSaverProvider.shouldSuppressAutomaticRemoteMedia(assetPath)) {
+      return SynchronousFuture<ui.Image?>(null);
+    }
 
     final future = assetPath.startsWith('/manus-storage/')
         ? _decodeNetwork(assetPath, targetWidth: targetWidth)

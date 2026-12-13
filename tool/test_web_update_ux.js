@@ -196,12 +196,15 @@ async function main() {
     click(document, 'app-update-whats-new');
     const changelog = document.body.querySelector('#app-update-changelog');
     assert.equal(changelog.hidden, false);
-    assert.equal(changelog.children.length, 6);
+    const entries = Array.from(context.__firdawsWebUpdate.CHANGELOG);
+    assert.deepEqual(changelog.children.map((entry) => entry.textContent), entries);
     assert.equal(
       document.body.querySelector('#app-update-whats-new').getAttribute('aria-expanded'),
       'true',
     );
-    assert.deepEqual(context.__firdawsWebUpdate.CHANGELOG.length, 6);
+    for (const topic of ['محفوظاتي', 'البيانات', 'الذكر', 'التشخيص']) {
+      assert.ok(entries.some((entry) => entry.includes(topic)));
+    }
   }
 
   {

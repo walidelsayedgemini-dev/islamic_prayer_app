@@ -15,6 +15,7 @@ import '../providers/audio_player_provider.dart';
 import '../providers/firdaws_user_provider.dart';
 import '../providers/settings_provider.dart';
 import '../services/activity_stats_store.dart';
+import '../services/content_sharing_service.dart';
 import '../services/feature_help_store.dart';
 import '../services/notification_service.dart';
 import '../services/quran_bookmarks_store.dart';
@@ -24,6 +25,7 @@ import '../theme/islamic_theme.dart';
 import '../widgets/audio_download_manager_sheet.dart';
 import '../widgets/feature_help.dart';
 import '../widgets/firdaws_modal_sheet.dart';
+import '../widgets/firdaws_share_sheet.dart';
 import '../widgets/persistent_audio_player_bar.dart';
 import '../widgets/nature_ui.dart';
 import '../widgets/paradise_ui.dart';
@@ -1104,21 +1106,35 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     await _saveSettingsPrefs();
   }
 
-  void _copyAyah(QuranSurah surah, QuranAyah ayah) {
-    Clipboard.setData(ClipboardData(
-      text: '${ayah.text} ﴿${surah.cleanName}: ${ayah.number}﴾',
-    ));
+  FirdawsShareContent _ayahShareContent(QuranSurah surah, QuranAyah ayah) {
+    return FirdawsShareContent.forQuranAyah(
+      surah: surah,
+      ayah: ayah,
+    );
+  }
+
+  Future<void> _copyAyah(QuranSurah surah, QuranAyah ayah) async {
     final settings = Provider.of<SettingsProvider>(context, listen: false);
     final palette = IslamicTheme.getThemeOption(settings.selectedTheme)
         .resolve(isNight: settings.isNightEffective);
+    final copied = await ContentSharingService.copy(
+      _ayahShareContent(surah, ayah),
+    );
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       backgroundColor: palette.cardColor,
       content: Text(
-        'تم نسخ الآية الكريمة ✓',
+        copied
+            ? 'تم نسخ الآية والمرجع الكامل ✓'
+            : 'تعذّر نسخ الآية؛ حاول مرة أخرى.',
         style: TextStyle(color: palette.textPrimary),
       ),
       duration: const Duration(seconds: 2),
     ));
+  }
+
+  void _shareAyah(QuranSurah surah, QuranAyah ayah) {
+    showFirdawsShareSheet(context, _ayahShareContent(surah, ayah));
   }
 
   void _listenToSurah(QuranSurah surah) {
@@ -1150,11 +1166,17 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
             title: 'خيارات الآية',
             subtitle:
                 'سورة ${surah.cleanName} • الآية ${toArabicIndicDigits(ayah.number)}',
-            maxHeightFactor: .58,
+            maxHeightFactor: .66,
             onClose: () => Navigator.of(sheetContext).pop(),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('quran_quick_share'),
+                  onPressed: () => dispatch(() => _shareAyah(surah, ayah)),
+                  icon: const Icon(Icons.ios_share_rounded),
+                  label: const Text('مشاركة الآية'),
+                ),
                 OutlinedButton.icon(
                   key: const ValueKey('quran_quick_copy'),
                   onPressed: () => dispatch(() => _copyAyah(surah, ayah)),

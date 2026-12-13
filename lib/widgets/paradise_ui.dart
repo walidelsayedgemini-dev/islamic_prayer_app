@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../providers/data_saver_provider.dart';
 import '../theme/islamic_theme.dart';
 
 /// Cinematic garden introduction with adaptive height and a strong text scrim.
@@ -50,7 +51,11 @@ class ParadiseHero extends StatelessWidget {
         children: [
           Positioned.fill(
             child: ExcludeSemantics(
-              child: _paradiseHeroImage(asset, theme),
+              child: _paradiseHeroImage(
+                asset,
+                theme,
+                DataSaverProvider.isEnabledFor(context),
+              ),
             ),
           ),
           Positioned.fill(
@@ -162,7 +167,11 @@ class ParadiseHero extends StatelessWidget {
   }
 }
 
-Widget _paradiseHeroImage(String path, ThemeData theme) {
+Widget _paradiseHeroImage(
+  String path,
+  ThemeData theme,
+  bool dataSaverEnabled,
+) {
   final fallback = DecoratedBox(
     decoration: BoxDecoration(
       gradient: LinearGradient(
@@ -172,7 +181,7 @@ Widget _paradiseHeroImage(String path, ThemeData theme) {
       ),
     ),
   );
-  if (path.startsWith('/manus-storage/')) {
+  if (path.startsWith('/manus-storage/') && !dataSaverEnabled) {
     return Image.network(
       path,
       fit: BoxFit.cover,

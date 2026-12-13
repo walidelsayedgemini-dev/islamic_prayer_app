@@ -96,6 +96,20 @@ void main() {
       expect(results.first.location, contains('الإعدادات'));
     });
 
+    test('routes the saved collection, diagnostics and data saver by name', () {
+      final saved = UnifiedSearchService.searchCatalogs('محفوظاتي',
+          sources: {UnifiedSearchSource.tool});
+      final diagnostics = UnifiedSearchService.searchCatalogs('تشخيص التطبيق',
+          sources: {UnifiedSearchSource.tool});
+      final saver = UnifiedSearchService.searchCatalogs('توفير البيانات',
+          sources: {UnifiedSearchSource.settings});
+
+      expect(saved.first.toolId, 'saved_items');
+      expect(diagnostics.first.toolId, 'diagnostics');
+      expect(saver.first.settingsSectionId, 'data_and_status');
+      expect(saver.first.settingsQuery, 'توفير البيانات');
+    });
+
     test('indexes existing game titles with their unchanged catalog ids', () {
       final game = ArenaGamesCatalog.featuredGames.firstWhere(
         (destination) => destination.definition != null,

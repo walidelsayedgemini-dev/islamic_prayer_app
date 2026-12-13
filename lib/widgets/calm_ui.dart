@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../providers/data_saver_provider.dart';
 import '../theme/islamic_theme.dart';
 import 'nature_ui.dart';
 
@@ -130,7 +131,11 @@ class _CalmEditorialHeader extends StatelessWidget {
           children: [
             Positioned.fill(
               child: ExcludeSemantics(
-                child: _calmGardenImage(scenery, theme),
+                child: _calmGardenImage(
+                  scenery,
+                  theme,
+                  DataSaverProvider.isEnabledFor(context),
+                ),
               ),
             ),
             Positioned.fill(
@@ -239,9 +244,13 @@ class _CalmEditorialHeader extends StatelessWidget {
   }
 }
 
-Widget _calmGardenImage(String path, ThemeData theme) {
+Widget _calmGardenImage(
+  String path,
+  ThemeData theme,
+  bool dataSaverEnabled,
+) {
   final fallback = ColoredBox(color: theme.colorScheme.primary);
-  if (path.startsWith('/manus-storage/')) {
+  if (path.startsWith('/manus-storage/') && !dataSaverEnabled) {
     return Image.network(
       path,
       fit: BoxFit.cover,

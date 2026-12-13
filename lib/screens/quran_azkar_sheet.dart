@@ -4,15 +4,39 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/adhkar_session.dart';
 import '../providers/settings_provider.dart';
 import '../services/adhkar_session_store.dart';
+import '../services/content_sharing_service.dart';
 import '../theme/islamic_theme.dart';
 import '../widgets/audio_download_manager_sheet.dart';
 import '../widgets/calm_ui.dart';
 import '../widgets/firdaws_modal_sheet.dart';
+import '../widgets/firdaws_share_sheet.dart';
 import '../widgets/paradise_ui.dart';
 import '../widgets/sacred_reference_widgets.dart';
 import 'quran_reader_screen.dart';
 
 class QuranAzkarSheet {
+  /// Read-only bridge for features that inspect existing guided-session
+  /// records without maintaining a second adhkar catalog.
+  static List<String> guidedAdhkarIds(AdhkarSessionPeriod period) =>
+      List.unmodifiable(_selectedAdhkar
+          .where((item) => period == AdhkarSessionPeriod.morning
+              ? item.supportsMorning
+              : item.supportsEvening)
+          .map((item) => item.id));
+
+  static String guidedAdhkarTitle(
+    AdhkarSessionPeriod period,
+    int index,
+  ) {
+    final items = _selectedAdhkar
+        .where((item) => period == AdhkarSessionPeriod.morning
+            ? item.supportsMorning
+            : item.supportsEvening)
+        .toList(growable: false);
+    if (index < 0 || index >= items.length) return 'ذكر محفوظ';
+    return items[index].title;
+  }
+
   static void showQuranReader(
     BuildContext context,
     Color accentColor, {
@@ -26,8 +50,9 @@ class QuranAzkarSheet {
     );
   }
 
-  static void showAzkarReader(BuildContext context, Color accentColor) {
-    showModalBottomSheet<void>(
+  static Future<void> showAzkarReader(
+      BuildContext context, Color accentColor) {
+    return showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
@@ -40,8 +65,10 @@ class QuranAzkarSheet {
     String title,
     String text,
     String virtue,
-    ThemePalette palette,
-  ) {
+    ThemePalette palette, {
+    required BuildContext context,
+    String? shareKey,
+  }) {
     final accentColor = palette.accentColor;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -135,6 +162,20 @@ class QuranAzkarSheet {
               titleForHadith: title,
               hadithVerbatim: text,
               trackInJannati: true,
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: shareKey == null ? null : ValueKey('dhikr_share_$shareKey'),
+              onPressed: () => showFirdawsShareSheet(
+                context,
+                FirdawsShareContent(
+                  title: title,
+                  text: text,
+                  reference: virtue,
+                ),
+              ),
+              icon: const Icon(Icons.ios_share_rounded),
+              label: const Text('مشاركة الذكر'),
             ),
           ],
         ),
@@ -381,6 +422,8 @@ class _AzkarReaderSheetState extends State<_AzkarReaderSheet> {
                                           item.text,
                                           item.virtue,
                                           palette,
+                                          context: context,
+                                          shareKey: item.id,
                                         ),
                                         _DhikrCounter(
                                           storageKey: item.title,
@@ -623,6 +666,8 @@ class _GuidedAdhkarSessionState extends State<_GuidedAdhkarSession> {
               item.text,
               item.virtue,
               widget.palette,
+              context: context,
+              shareKey: item.id,
             ),
             Text(
               target == null
