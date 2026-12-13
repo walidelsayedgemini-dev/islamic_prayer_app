@@ -570,124 +570,145 @@ class _GuidedAdhkarSessionState extends State<_GuidedAdhkarSession> {
     final count = state.counts[item.id] ?? 0;
     final target = item.verifiedRepetitions;
     final progress = (state.itemIndex + 1) / widget.items.length;
+    final countAction = FilledButton.icon(
+      key: const ValueKey('adhkar_session_count'),
+      onPressed: _saving ? null : _increment,
+      icon: const Icon(Icons.touch_app_rounded),
+      label: Text(target == null
+          ? 'تسجيل قراءة شخصية • $count'
+          : 'تسجيل قراءة • $count'),
+      style: FilledButton.styleFrom(
+        backgroundColor: widget.palette.accentColor,
+        minimumSize: const Size(44, 50),
+      ),
+    );
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            widget.period.arabicLabel,
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              color: widget.palette.accentColor,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 7,
-                  color: widget.palette.accentColor,
-                ),
+    return LayoutBuilder(builder: (context, constraints) {
+      final pinAction =
+          constraints.hasBoundedHeight && constraints.maxHeight >= 100;
+      final body = SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              widget.period.arabicLabel,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: widget.palette.accentColor,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
               ),
-              const SizedBox(width: 10),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 7,
+                    color: widget.palette.accentColor,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'الذكر ${state.itemIndex + 1} من ${widget.items.length}',
+                  style: TextStyle(color: widget.palette.textSecondary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            QuranAzkarSheet._buildDhikrCard(
+              item.title,
+              item.text,
+              item.virtue,
+              widget.palette,
+            ),
+            Text(
+              target == null
+                  ? 'عداد شخصي للمتابعة فقط؛ لا يمثل عددًا مسنونًا.'
+                  : 'العدد الموثّق في بيانات المكتبة: $target',
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: widget.palette.textSecondary,
+                fontSize: 13,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '$count',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: widget.palette.accentColor,
+                fontSize: 42,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            if (!pinAction) countAction,
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('adhkar_session_previous'),
+                    onPressed: _saving || state.itemIndex == 0
+                        ? null
+                        : () => _move(-1),
+                    icon: const Icon(Icons.chevron_right_rounded),
+                    label: const Text('السابق'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('adhkar_session_next'),
+                    onPressed:
+                        _saving || state.itemIndex == widget.items.length - 1
+                            ? null
+                            : () => _move(1),
+                    icon: const Icon(Icons.chevron_left_rounded),
+                    label: const Text('التالي'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const ValueKey('adhkar_session_complete'),
+              onPressed: _saving ? null : _complete,
+              icon: Icon(state.completed
+                  ? Icons.check_circle_rounded
+                  : Icons.task_alt_rounded),
+              label: Text(state.completed
+                  ? 'تمت القراءة'
+                  : 'تحديد الجلسة: تمت القراءة'),
+            ),
+            if (_saveError != null) ...[
+              const SizedBox(height: 8),
               Text(
-                'الذكر ${state.itemIndex + 1} من ${widget.items.length}',
+                _saveError!,
+                textAlign: TextAlign.center,
                 style: TextStyle(color: widget.palette.textSecondary),
               ),
             ],
-          ),
-          const SizedBox(height: 12),
-          QuranAzkarSheet._buildDhikrCard(
-            item.title,
-            item.text,
-            item.virtue,
-            widget.palette,
-          ),
-          Text(
-            target == null
-                ? 'عداد شخصي للمتابعة فقط؛ لا يمثل عددًا مسنونًا.'
-                : 'العدد الموثّق في بيانات المكتبة: $target',
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              color: widget.palette.textSecondary,
-              fontSize: 13,
-              height: 1.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '$count',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: widget.palette.accentColor,
-              fontSize: 42,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          FilledButton.icon(
-            key: const ValueKey('adhkar_session_count'),
-            onPressed: _saving ? null : _increment,
-            icon: const Icon(Icons.touch_app_rounded),
-            label: Text(
-                target == null ? 'تسجيل قراءة شخصية' : 'تسجيل قراءة • $count'),
-            style: FilledButton.styleFrom(
-              backgroundColor: widget.palette.accentColor,
-              minimumSize: const Size(44, 50),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: const ValueKey('adhkar_session_previous'),
-                  onPressed:
-                      _saving || state.itemIndex == 0 ? null : () => _move(-1),
-                  icon: const Icon(Icons.chevron_right_rounded),
-                  label: const Text('السابق'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: const ValueKey('adhkar_session_next'),
-                  onPressed:
-                      _saving || state.itemIndex == widget.items.length - 1
-                          ? null
-                          : () => _move(1),
-                  icon: const Icon(Icons.chevron_left_rounded),
-                  label: const Text('التالي'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            key: const ValueKey('adhkar_session_complete'),
-            onPressed: _saving ? null : _complete,
-            icon: Icon(state.completed
-                ? Icons.check_circle_rounded
-                : Icons.task_alt_rounded),
-            label: Text(
-                state.completed ? 'تمت القراءة' : 'تحديد الجلسة: تمت القراءة'),
-          ),
-          if (_saveError != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _saveError!,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: widget.palette.textSecondary),
-            ),
           ],
+        ),
+      );
+      // With a keyboard consuming almost all available height, allow the
+      // complete session to scroll instead of overflowing a fixed footer.
+      if (!pinAction) return body;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: body),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: countAction,
+          ),
         ],
-      ),
-    );
+      );
+    });
   }
 }
 

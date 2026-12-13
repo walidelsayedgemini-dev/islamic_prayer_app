@@ -296,6 +296,30 @@ void main() {
     expect(find.text('تسجيل قراءة • 1'), findsOneWidget);
   });
 
+  testWidgets('guided count action remains pinned while the dhikr scrolls',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1100));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_app());
+    await _openMorningSession(tester);
+    final countAction = find.byKey(const ValueKey('adhkar_session_count'));
+    final before = tester.getTopLeft(countAction);
+    expect(countAction.hitTestable(), findsOneWidget);
+    final readingScroll = find
+        .ancestor(
+          of: find.text('الذكر 1 من 4'),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.drag(readingScroll, const Offset(0, -240));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(countAction), before);
+    expect(countAction.hitTestable(), findsOneWidget);
+    await tester.tap(countAction);
+    await tester.pumpAndSettle();
+    expect(find.text('تسجيل قراءة • 1'), findsOneWidget);
+  });
+
   testWidgets('short RTL keyboard layout does not overflow', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 480));
     addTearDown(() {
