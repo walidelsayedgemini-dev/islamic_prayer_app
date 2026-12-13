@@ -44,6 +44,7 @@ class QuranBookmark {
 class QuranBookmarksStore {
   static const String prefsKey = 'quran_bookmarks_v1';
   static const int maxBookmarks = 200;
+  static Future<void>? _writeQueue;
 
   static Future<List<QuranBookmark>> load() async {
     try {
@@ -61,13 +62,34 @@ class QuranBookmarksStore {
     }
   }
 
-  static Future<void> save(List<QuranBookmark> bookmarks) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final trimmed = bookmarks.take(maxBookmarks).toList();
-      await prefs.setString(
-          prefsKey, jsonEncode(trimmed.map((b) => b.toJson()).toList()));
-    } catch (_) {}
+  static Future<void> _saveOnce(List<QuranBookmark> bookmarks) async {
+    final prefs = await SharedPreferences.getInstance();
+    final didSave = await prefs.setString(
+      prefsKey,
+      jsonEncode(bookmarks.map((b) => b.toJson()).toList()),
+    );
+    if (!didSave) {
+      throw StateError('Failed to persist Quran bookmarks.');
+    }
+  }
+
+  static Future<void> save(List<QuranBookmark> bookmarks) {
+    final snapshot = bookmarks.take(maxBookmarks).toList();
+    final previous = _writeQueue;
+    final operation = previous == null
+        ? _saveOnce(snapshot)
+        : previous.then<void>((_) => _saveOnce(snapshot));
+    late final Future<void> settled;
+    void release() {
+      if (identical(_writeQueue, settled)) _writeQueue = null;
+    }
+
+    settled = operation.then<void>(
+      (_) => release(),
+      onError: (Object error, StackTrace stackTrace) => release(),
+    );
+    _writeQueue = settled;
+    return operation;
   }
 
   /// يضيف العلامة إن لم تكن موجودة، ويحذفها إن كانت موجودة.

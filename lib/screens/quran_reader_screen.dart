@@ -52,6 +52,8 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
   int? _lastReadSurah;
   int? _lastReadAyah;
   List<QuranBookmark> _bookmarks = [];
+  bool _bookmarkSaving = false;
+  Future<void> _positionWriteQueue = Future<void>.value();
   int _wirdGoal = 2;
   Set<int> _wirdPagesToday = {};
   QuranKhatmaPlan? _khatmaPlan;
@@ -699,7 +701,28 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     setState(() => _bookmarks = loaded);
   }
 
+  Future<bool> _persistBookmarks(List<QuranBookmark> updated) async {
+    if (_bookmarkSaving) return false;
+    setState(() => _bookmarkSaving = true);
+    try {
+      final snapshot = updated.take(QuranBookmarksStore.maxBookmarks).toList();
+      await QuranBookmarksStore.save(snapshot);
+      if (!mounted) return false;
+      setState(() => _bookmarks = snapshot);
+      return true;
+    } catch (_) {
+      if (mounted) {
+        _showKhatmaReminderMessage(
+            'تعذّر حفظ العلامات المرجعية. لم تُغيّر قائمتك؛ حاول مرة أخرى.');
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => _bookmarkSaving = false);
+    }
+  }
+
   Future<void> _toggleBookmark(QuranSurah surah, QuranAyah ayah) async {
+    if (_bookmarkSaving) return;
     final bookmark = QuranBookmark(
       surahNumber: surah.number,
       ayahNumber: ayah.number,
@@ -708,9 +731,8 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     );
     final existed = _bookmarks.any((b) => b.id == bookmark.id);
     final updated = QuranBookmarksStore.toggle(_bookmarks, bookmark);
-    setState(() => _bookmarks = updated);
-    await QuranBookmarksStore.save(updated);
-    if (!mounted) return;
+    final saved = await _persistBookmarks(updated);
+    if (!mounted || !saved) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(existed
           ? 'أُزيلت العلامة المرجعية'
@@ -780,12 +802,16 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                                   icon:
                                       const Icon(Icons.delete_outline_rounded),
                                   onPressed: () async {
+                                    if (_bookmarkSaving) return;
                                     final updated = _bookmarks
                                         .where((x) => x.id != b.id)
                                         .toList();
-                                    setState(() => _bookmarks = updated);
+                                    final saving = _persistBookmarks(updated);
                                     setSheetState(() {});
-                                    await QuranBookmarksStore.save(updated);
+                                    await saving;
+                                    if (sheetContext.mounted) {
+                                      setSheetState(() {});
+                                    }
                                   },
                                 ),
                               );
@@ -805,18 +831,57 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     int surahNumber,
     int ayahNumber, {
     int? pageToRecord,
+    bool recordKhatmaExplicitly = false,
+  }) {
+    final operation = _positionWriteQueue.then<void>((_) =>
+        _persistReadingPosition(surahNumber, ayahNumber,
+            pageToRecord: pageToRecord,
+            recordKhatmaExplicitly: recordKhatmaExplicitly));
+    _positionWriteQueue = operation.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {},
+    );
+    return operation;
+  }
+
+  Future<void> _persistReadingPosition(
+    int surahNumber,
+    int ayahNumber, {
+    int? pageToRecord,
+    bool recordKhatmaExplicitly = false,
   }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedSurah = await prefs.setInt('quran_last_surah', surahNumber);
+      final savedAyah = await prefs.setInt('quran_last_ayah', ayahNumber);
+      if (!savedSurah || !savedAyah) {
+        throw StateError('Reading position could not be saved');
+      }
+    } catch (_) {
+      if (mounted) {
+        _showKhatmaReminderMessage('تعذّر حفظ موضع القراءة. حاول مرة أخرى.');
+      }
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _lastReadSurah = surahNumber;
       _lastReadAyah = ayahNumber;
       _highlightedAyahNumber = ayahNumber;
     });
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('quran_last_surah', surahNumber);
-      await prefs.setInt('quran_last_ayah', ayahNumber);
-    } catch (_) {}
-    if (pageToRecord != null && _autoRecordKhatmaOnPositionSave) {
+    if (pageToRecord != null) {
+      try {
+        await _markWirdPage(pageToRecord);
+      } catch (_) {
+        if (mounted) {
+          _showKhatmaReminderMessage(
+              'تم حفظ موضع القراءة، لكن تعذّر تحديث ورد اليوم. حاول حفظ الصفحة مرة أخرى.');
+        }
+        return;
+      }
+    }
+    if (pageToRecord != null &&
+        (recordKhatmaExplicitly || _autoRecordKhatmaOnPositionSave)) {
       final plan = _khatmaPlan;
       final canRecord = plan != null && plan.isActive && !plan.isPaused;
       if (canRecord) await _recordKhatmaPage(pageToRecord);
@@ -827,6 +892,10 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
               : 'تم حفظ موضع القراءة. لا يُسجل تقدم الختمة إلا أثناء خطة نشطة.',
         );
       }
+    } else if (mounted) {
+      _showKhatmaReminderMessage(pageToRecord == null
+          ? 'تم حفظ موضع القراءة.'
+          : 'تم حفظ موضع القراءة واحتساب الصفحة في ورد اليوم.');
     }
   }
 
@@ -933,7 +1002,6 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
       _activeSurah = surah;
       _highlightedAyahNumber = highlightAyah;
     });
-    _saveReadingBookmark(surah.number, highlightAyah ?? 1);
     try {
       Provider.of<FirdawsUserProvider>(context, listen: false)
           .recordSurahRead(surah.number);
@@ -2007,19 +2075,12 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                   style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
                 ),
                 TextButton.icon(
-                  onPressed: () async {
-                    await _saveReadingBookmark(surah.number, firstAyahNum);
-                    await _markWirdPage(pageNum);
-                    await _recordKhatmaPage(pageNum);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      backgroundColor: palette.cardColor,
-                      content: Text(
-                          'تم حفظ موضع القراءة: سورة ${surah.cleanName} (ص $pageNum) ✓',
-                          style: TextStyle(color: palette.textPrimary)),
-                      duration: const Duration(seconds: 2),
-                    ));
-                  },
+                  onPressed: () => _saveReadingBookmark(
+                    surah.number,
+                    firstAyahNum,
+                    pageToRecord: pageNum,
+                    recordKhatmaExplicitly: true,
+                  ),
                   icon: Icon(Icons.bookmark_add_outlined,
                       size: 18, color: accent),
                   label: Text('حفظ الموضع', style: TextStyle(color: accent)),
@@ -2124,7 +2185,9 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                               (b) => b.id == '${surah.number}:${ayah.number}')
                           ? accent
                           : palette.textSecondary),
-                  onPressed: () => _toggleBookmark(surah, ayah),
+                  onPressed: _bookmarkSaving
+                      ? null
+                      : () => _toggleBookmark(surah, ayah),
                 ),
                 IconButton(
                   tooltip: 'حفظ موضع القراءة عند هذه الآية',
