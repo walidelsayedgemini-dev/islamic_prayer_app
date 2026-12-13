@@ -301,7 +301,7 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
         key: ValueKey('unified-search-idle'),
         icon: Icons.manage_search_rounded,
         title: 'ابدأ البحث',
-        message: 'اكتب كلمتين على الأقل للبحث في محتوى وأدوات التطبيق المحلية.',
+        message: 'اكتب حرفين على الأقل للبحث في محتوى وأدوات التطبيق المحلية.',
       );
     }
 
@@ -478,9 +478,19 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
         final sectionId = result.settingsSectionId;
         if (sectionId == null) return;
         await Navigator.of(context).push<void>(MaterialPageRoute<void>(
-          builder: (_) => SettingsScreen(
-            initialSearchQuery: result.settingsQuery ?? result.title,
-            initialSectionId: sectionId,
+          builder: (routeContext) => Scaffold(
+            appBar: AppBar(
+              title: const Text('الإعدادات'),
+              leading: IconButton(
+                tooltip: 'العودة إلى البحث',
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => Navigator.of(routeContext).pop(),
+              ),
+            ),
+            body: SettingsScreen(
+              initialSearchQuery: result.settingsQuery ?? result.title,
+              initialSectionId: sectionId,
+            ),
           ),
         ));
         return;
