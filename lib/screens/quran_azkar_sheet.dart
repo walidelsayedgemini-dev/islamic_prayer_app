@@ -13,6 +13,28 @@ import '../widgets/sacred_reference_widgets.dart';
 import 'quran_reader_screen.dart';
 
 class QuranAzkarSheet {
+  /// Read-only bridge for features that inspect existing guided-session
+  /// records without maintaining a second adhkar catalog.
+  static List<String> guidedAdhkarIds(AdhkarSessionPeriod period) =>
+      List.unmodifiable(_selectedAdhkar
+          .where((item) => period == AdhkarSessionPeriod.morning
+              ? item.supportsMorning
+              : item.supportsEvening)
+          .map((item) => item.id));
+
+  static String guidedAdhkarTitle(
+    AdhkarSessionPeriod period,
+    int index,
+  ) {
+    final items = _selectedAdhkar
+        .where((item) => period == AdhkarSessionPeriod.morning
+            ? item.supportsMorning
+            : item.supportsEvening)
+        .toList(growable: false);
+    if (index < 0 || index >= items.length) return 'ذكر محفوظ';
+    return items[index].title;
+  }
+
   static void showQuranReader(
     BuildContext context,
     Color accentColor, {
@@ -26,8 +48,9 @@ class QuranAzkarSheet {
     );
   }
 
-  static void showAzkarReader(BuildContext context, Color accentColor) {
-    showModalBottomSheet<void>(
+  static Future<void> showAzkarReader(
+      BuildContext context, Color accentColor) {
+    return showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
