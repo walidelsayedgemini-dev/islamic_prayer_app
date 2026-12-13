@@ -1,5 +1,6 @@
 import 'dart:collection';
 
+import '../models/arena_games_catalog.dart';
 import '../models/islamic_books_catalog.dart';
 import '../models/islamic_stories_data.dart';
 import '../models/quran_model.dart';
@@ -238,6 +239,78 @@ class UnifiedSearchService {
       }
     }
 
+    if (sources == null || sources.contains(UnifiedSearchSource.settings)) {
+      for (final entry in _settingsSearchIndex) {
+        if (!_matches(
+            normalized, [entry.title, entry.snippet, ...entry.terms])) {
+          continue;
+        }
+        results.add(UnifiedSearchResult(
+          source: UnifiedSearchSource.settings,
+          title: entry.title,
+          snippet: entry.snippet,
+          location: 'الإعدادات • ${entry.sectionTitle}',
+          stableKey: 'settings:${entry.id}',
+          settingsSectionId: entry.id,
+          settingsQuery: entry.query,
+        ));
+      }
+    }
+
+    if (sources == null || sources.contains(UnifiedSearchSource.tool)) {
+      for (final entry in _toolSearchIndex) {
+        if (!_matches(
+            normalized, [entry.title, entry.snippet, ...entry.terms])) {
+          continue;
+        }
+        results.add(UnifiedSearchResult(
+          source: UnifiedSearchSource.tool,
+          title: entry.title,
+          snippet: entry.snippet,
+          location: 'أدوات الفردوس • ${entry.group}',
+          stableKey: 'tool:${entry.id}',
+          toolId: entry.id,
+        ));
+      }
+    }
+
+    if (sources == null || sources.contains(UnifiedSearchSource.game)) {
+      for (final game in ArenaGamesCatalog.allGames) {
+        if (!_matches(normalized, [
+          game.title,
+          game.category,
+          game.story,
+          game.howToPlay,
+          '${game.number}',
+        ])) {
+          continue;
+        }
+        results.add(UnifiedSearchResult(
+          source: UnifiedSearchSource.game,
+          title: game.title,
+          snippet: game.story,
+          location: 'الألعاب • ${game.category} • اللعبة ${game.number}',
+          stableKey: 'game:${game.id}',
+          gameId: game.id,
+        ));
+      }
+      const millionaire = ArenaFeaturedGame.islamicMillionaire;
+      if (_matches(normalized, [
+        millionaire.title,
+        millionaire.category,
+        millionaire.story,
+      ])) {
+        results.add(UnifiedSearchResult(
+          source: UnifiedSearchSource.game,
+          title: millionaire.title,
+          snippet: millionaire.story,
+          location: 'الألعاب • ${millionaire.category}',
+          stableKey: 'game:${millionaire.id}',
+          gameId: millionaire.id,
+        ));
+      }
+    }
+
     final filtered = sources == null
         ? results
         : results.where((result) => sources.contains(result.source)).toList();
@@ -332,6 +405,250 @@ class UnifiedSearchService {
     return '${clean.substring(0, _maxSnippetLength).trimRight()}…';
   }
 }
+
+class _SettingsSearchEntry {
+  final String id;
+  final String title;
+  final String sectionTitle;
+  final String snippet;
+  final String query;
+  final List<String> terms;
+
+  const _SettingsSearchEntry({
+    required this.id,
+    required this.title,
+    required this.sectionTitle,
+    required this.snippet,
+    required this.query,
+    required this.terms,
+  });
+}
+
+class _ToolSearchEntry {
+  final String id;
+  final String title;
+  final String group;
+  final String snippet;
+  final List<String> terms;
+
+  const _ToolSearchEntry({
+    required this.id,
+    required this.title,
+    required this.group,
+    required this.snippet,
+    required this.terms,
+  });
+}
+
+const List<_SettingsSearchEntry> _settingsSearchIndex = [
+  _SettingsSearchEntry(
+    id: 'appearance',
+    title: 'خط واجهة التطبيق',
+    sectionTitle: 'المظهر والثيمات',
+    snippet: 'اختيار الخط والطابع وإضاءة الواجهة.',
+    query: 'خط واجهة التطبيق',
+    terms: ['المظهر', 'الثيمات', 'الخط', 'إضاءة الواجهة'],
+  ),
+  _SettingsSearchEntry(
+    id: 'comfort',
+    title: 'حجم الخط وتكبير النص',
+    sectionTitle: 'الراحة والقراءة',
+    snippet: 'تكبير النص الإضافي وتفضيلات سهولة القراءة.',
+    query: 'حجم الخط',
+    terms: ['حجم الخط', 'تكبير النص', 'القراءة', 'راحة', 'تسهيل'],
+  ),
+  _SettingsSearchEntry(
+    id: 'notifications',
+    title: 'الأذان والتنبيهات',
+    sectionTitle: 'الأذان والتنبيهات',
+    snippet: 'الصوت والإشعارات والمنبهات والتذكيرات.',
+    query: 'الأذان والتنبيهات',
+    terms: ['أذان', 'إشعارات', 'منبه', 'صوت', 'تذكير'],
+  ),
+  _SettingsSearchEntry(
+    id: 'location',
+    title: 'الموقع والمدن المحفوظة',
+    sectionTitle: 'الموقع والمدن المحفوظة',
+    snippet: 'تحديد الموقع واختيار المدن المحفوظة.',
+    query: 'الموقع والمدن المحفوظة',
+    terms: ['مدينة', 'سفر', 'GPS', 'المكان'],
+  ),
+  _SettingsSearchEntry(
+    id: 'prayer',
+    title: 'حساب مواقيت الصلاة',
+    sectionTitle: 'حساب مواقيت الصلاة',
+    snippet: 'خيارات الحساب والمذهب والمواقيت.',
+    query: 'حساب مواقيت الصلاة',
+    terms: ['الصلاة', 'الحساب', 'العصر', 'الفجر', 'المغرب'],
+  ),
+  _SettingsSearchEntry(
+    id: 'account',
+    title: 'الحساب والمحتوى',
+    sectionTitle: 'الحساب والمحتوى',
+    snippet: 'الملف الشخصي والتنزيلات والمحتوى.',
+    query: 'الحساب والمحتوى',
+    terms: ['الملف الشخصي', 'تنزيلات', 'محتوى'],
+  ),
+  _SettingsSearchEntry(
+    id: 'games',
+    title: 'تجربة ألعاب الفردوس',
+    sectionTitle: 'تجربة ألعاب الفردوس',
+    snippet: 'تفضيلات الاهتزاز والرسوم والصوت للألعاب.',
+    query: 'تجربة ألعاب الفردوس',
+    terms: ['الألعاب', 'اهتزازات', 'رسوم', 'صعوبة', 'بطارية'],
+  ),
+  _SettingsSearchEntry(
+    id: 'advanced',
+    title: 'تخصيصات إضافية',
+    sectionTitle: 'تخصيصات إضافية',
+    snippet: 'خيارات اللمس والخلفية والويدجت والمؤثرات.',
+    query: 'تخصيصات إضافية',
+    terms: ['متقدم', 'لمس', 'خلفية', 'ويدجت', 'مؤثرات صوتية'],
+  ),
+];
+
+const List<_ToolSearchEntry> _toolSearchIndex = [
+  _ToolSearchEntry(
+    id: 'home',
+    title: 'اليوم',
+    group: 'التنقل الرئيسي',
+    snippet: 'الصفحة الرئيسية ومواقيت الصلاة.',
+    terms: ['الرئيسية', 'مواقيت الصلاة'],
+  ),
+  _ToolSearchEntry(
+    id: 'journey',
+    title: 'السجل',
+    group: 'التنقل الرئيسي',
+    snippet: 'متابعة سجل الصلاة والأعمال.',
+    terms: ['سجل', 'متابعة'],
+  ),
+  _ToolSearchEntry(
+    id: 'qibla',
+    title: 'القبلة',
+    group: 'التنقل الرئيسي',
+    snippet: 'الانتقال إلى شاشة اتجاه القبلة.',
+    terms: ['اتجاه القبلة'],
+  ),
+  _ToolSearchEntry(
+    id: 'calendar',
+    title: 'التقويم',
+    group: 'التنقل الرئيسي',
+    snippet: 'التاريخ الهجري ومواعيد التقويم.',
+    terms: ['التاريخ الهجري'],
+  ),
+  _ToolSearchEntry(
+    id: 'tasbih',
+    title: 'السبحة',
+    group: 'التنقل الرئيسي',
+    snippet: 'عداد الذكر ومتابعة التسبيح.',
+    terms: ['عداد الذكر', 'التسبيح'],
+  ),
+  _ToolSearchEntry(
+    id: 'jannati',
+    title: 'جنتي',
+    group: 'التنقل الرئيسي',
+    snippet: 'مساحة جنتي والأعمال اليومية.',
+    terms: ['الأعمال اليومية'],
+  ),
+  _ToolSearchEntry(
+    id: 'help_me',
+    title: 'سكينة',
+    group: 'التنقل الرئيسي',
+    snippet: 'المساندة والمعرفة والأسئلة.',
+    terms: ['المساندة', 'المعرفة', 'أسئلة'],
+  ),
+  _ToolSearchEntry(
+    id: 'more',
+    title: 'المزيد',
+    group: 'التنقل الرئيسي',
+    snippet: 'كل وجهات الفردوس والأنشطة.',
+    terms: ['وجهات', 'أنشطة'],
+  ),
+  _ToolSearchEntry(
+    id: 'library',
+    title: 'المكتبة',
+    group: 'التنقل الرئيسي',
+    snippet: 'القرآن والأذكار والقراءة والتعلّم.',
+    terms: ['قراءة', 'تعلّم'],
+  ),
+  _ToolSearchEntry(
+    id: 'settings',
+    title: 'الإعدادات',
+    group: 'التنقل الرئيسي',
+    snippet: 'المظهر والموقع والتنبيهات والراحة.',
+    terms: ['الضبط', 'التخصيص', 'الراحة'],
+  ),
+  _ToolSearchEntry(
+    id: 'arena',
+    title: 'صالة الألعاب والرحلات',
+    group: 'أنشطة اختيارية',
+    snippet: 'استكشف الألعاب وخيارات اللعب مع العائلة.',
+    terms: ['الألعاب', 'اللعب', 'الرحلات'],
+  ),
+  _ToolSearchEntry(
+    id: 'game_journey',
+    title: 'رحلة ألعاب الفردوس',
+    group: 'أنشطة اختيارية',
+    snippet: 'مسار مراحل وشارات وتحديات أسبوعية اختيارية.',
+    terms: ['رحلة الألعاب', 'المراحل', 'الشارات', 'التحديات'],
+  ),
+  _ToolSearchEntry(
+    id: 'family_challenge',
+    title: 'تحدي العائلة',
+    group: 'أنشطة اختيارية',
+    snippet: 'أنشطة للمشاركة مع العائلة.',
+    terms: ['العائلة', 'تحدي'],
+  ),
+  _ToolSearchEntry(
+    id: 'events_missions',
+    title: 'أعمال المناسبات',
+    group: 'أنشطة اختيارية',
+    snippet: 'تصفّح المهمات والأنشطة المتاحة.',
+    terms: ['المهام', 'الأحداث', 'المناسبات'],
+  ),
+  _ToolSearchEntry(
+    id: 'hasanat_store',
+    title: 'مقتنيات الإنجاز',
+    group: 'أنشطة اختيارية',
+    snippet: 'المقتنيات والسجل السابق.',
+    terms: ['متجر الحسنات', 'الحسنات', 'المتجر'],
+  ),
+  _ToolSearchEntry(
+    id: 'prayer_stats',
+    title: 'إحصائيات الصلاة',
+    group: 'أنشطة اختيارية',
+    snippet: 'التزامك خلال الأسبوع والشهر.',
+    terms: ['إحصائيات', 'أسبوع', 'شهر', 'التزام'],
+  ),
+  _ToolSearchEntry(
+    id: 'backup',
+    title: 'النسخ الاحتياطي',
+    group: 'أنشطة اختيارية',
+    snippet: 'صدّر بياناتك أو استعدها.',
+    terms: ['النسخ', 'تصدير', 'استعادة', 'بيانات'],
+  ),
+  _ToolSearchEntry(
+    id: 'privacy',
+    title: 'الخصوصية والبيانات',
+    group: 'أنشطة اختيارية',
+    snippet: 'تحكم في بيانات التطبيق.',
+    terms: ['الخصوصية', 'حذف البيانات', 'مسح البيانات'],
+  ),
+  _ToolSearchEntry(
+    id: 'about_me',
+    title: 'الملف الشخصي',
+    group: 'أنشطة اختيارية',
+    snippet: 'معلوماتك وأهدافك الشخصية.',
+    terms: ['الحساب', 'الملف', 'الشخصي'],
+  ),
+  _ToolSearchEntry(
+    id: 'millionaire',
+    title: 'مسابقة المليونير',
+    group: 'أنشطة اختيارية',
+    snippet: 'افتح المسابقة من صالة الألعاب.',
+    terms: ['المليونير', 'مسابقة'],
+  ),
+];
 
 class _ExistingDhikr {
   final String title;

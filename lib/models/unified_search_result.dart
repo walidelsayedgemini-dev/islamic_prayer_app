@@ -1,4 +1,13 @@
-enum UnifiedSearchSource { quran, adhkar, hadith, story, book }
+enum UnifiedSearchSource {
+  quran,
+  adhkar,
+  hadith,
+  story,
+  book,
+  settings,
+  tool,
+  game,
+}
 
 extension UnifiedSearchSourcePresentation on UnifiedSearchSource {
   String get label => switch (this) {
@@ -7,6 +16,9 @@ extension UnifiedSearchSourcePresentation on UnifiedSearchSource {
         UnifiedSearchSource.hadith => 'الحديث الصحيح',
         UnifiedSearchSource.story => 'القصص الإسلامية',
         UnifiedSearchSource.book => 'الكتب الإسلامية',
+        UnifiedSearchSource.settings => 'الإعدادات',
+        UnifiedSearchSource.tool => 'أدوات الفردوس',
+        UnifiedSearchSource.game => 'الألعاب',
       };
 
   String get iconName => switch (this) {
@@ -15,6 +27,9 @@ extension UnifiedSearchSourcePresentation on UnifiedSearchSource {
         UnifiedSearchSource.hadith => 'format_quote',
         UnifiedSearchSource.story => 'auto_stories',
         UnifiedSearchSource.book => 'library_books',
+        UnifiedSearchSource.settings => 'tune',
+        UnifiedSearchSource.tool => 'apps',
+        UnifiedSearchSource.game => 'sports_esports',
       };
 }
 
@@ -35,6 +50,10 @@ class UnifiedSearchResult {
   final String? hadithId;
   final String? storyId;
   final String? bookId;
+  final String? settingsSectionId;
+  final String? settingsQuery;
+  final String? toolId;
+  final String? gameId;
 
   const UnifiedSearchResult({
     required this.source,
@@ -48,5 +67,9 @@ class UnifiedSearchResult {
     this.hadithId,
     this.storyId,
     this.bookId,
+    this.settingsSectionId,
+    this.settingsQuery,
+    this.toolId,
+    this.gameId,
   });
 }

@@ -17,8 +17,10 @@ import '../providers/hasanat_provider.dart';
 import '../providers/hoor_companion_provider.dart';
 import '../providers/jannati_provider.dart';
 import '../services/activity_stats_store.dart';
+import '../services/feature_help_store.dart';
 import '../services/tasbih_session_store.dart';
 import '../widgets/calm_ui.dart';
+import '../widgets/feature_help.dart';
 import '../widgets/firdaws_modal_sheet.dart';
 import '../widgets/interactive_tasbih_beads.dart';
 import '../widgets/paradise_ui.dart';
@@ -151,10 +153,9 @@ class _TasbihScreenState extends State<TasbihScreen> {
       }
 
       final savedActiveId = prefs.getString('tasbih_active_challenge');
-      final activeChallengeId =
-          _isKnownChallengeId(savedActiveId, loadedCustom)
-              ? savedActiveId
-              : null;
+      final activeChallengeId = _isKnownChallengeId(savedActiveId, loadedCustom)
+          ? savedActiveId
+          : null;
       final shouldDiscardResetSnapshot =
           resetSnapshotRaw != null && loadedResetSnapshot == null;
 
@@ -481,128 +482,129 @@ class _TasbihScreenState extends State<TasbihScreen> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
                 child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ParadiseSection(
-                    title: 'ملخص محفوظ',
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final tileWidth = (constraints.maxWidth - 10) / 2;
-                        return Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: [
-                            SizedBox(
-                              width: tileWidth,
-                              child: ParadiseMetric(
-                                value: '$_totalLifetimeTasbih',
-                                label: 'مجموع التسبيحات',
-                                icon: Icons.all_inclusive_rounded,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ParadiseSection(
+                      title: 'ملخص محفوظ',
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final tileWidth = (constraints.maxWidth - 10) / 2;
+                          return Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              SizedBox(
+                                width: tileWidth,
+                                child: ParadiseMetric(
+                                  value: '$_totalLifetimeTasbih',
+                                  label: 'مجموع التسبيحات',
+                                  icon: Icons.all_inclusive_rounded,
+                                ),
                               ),
-                            ),
-                            SizedBox(
-                              width: tileWidth,
-                              child: ParadiseMetric(
-                                value: '$_completedChallengesCount',
-                                label: 'أوراد مكتملة',
-                                icon: Icons.task_alt_rounded,
+                              SizedBox(
+                                width: tileWidth,
+                                child: ParadiseMetric(
+                                  value: '$_completedChallengesCount',
+                                  label: 'أوراد مكتملة',
+                                  icon: Icons.task_alt_rounded,
+                                ),
                               ),
-                            ),
-                          ],
-                        );
-                      },
+                            ],
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 18),
-                  CalmCard(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 0,
-                    ),
-                    color: scheme.surface,
-                    child: Column(
-                      children: [
-                        SwitchListTile.adaptive(
-                          contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 8),
-                          title: const Text('الاهتزاز عند الضغط'),
-                          subtitle:
-                              const Text('فعّل أو أوقف الاهتزاز مع كل تسبيحة.'),
-                          value: _vibrationEnabled,
-                          onChanged: (value) {
-                            setState(() => _vibrationEnabled = value);
-                            setSheetState(() {});
-                            _saveTasbihState();
-                          },
-                        ),
-                        const Divider(height: 1),
-                        SwitchListTile.adaptive(
-                          contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 8),
-                          title: const Text('واجهة مبسطة'),
-                          subtitle: const Text(
-                              'أظهر الذكر والعداد والهدف، وأخفِ الخيارات الأقل استخداماً.'),
-                          value: _simpleViewEnabled,
-                          onChanged: (value) {
-                            setSheetState(() {});
-                            unawaited(_setSimpleView(value));
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  ParadiseSection(
-                    title: 'انتقال سريع',
-                    child: CalmCard(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
+                    const SizedBox(height: 18),
+                    CalmCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 0,
+                      ),
+                      color: scheme.surface,
                       child: Column(
                         children: [
-                          CalmActionTile(
-                            icon: Icons.menu_book_outlined,
-                            title: 'مكتبة الأذكار',
-                            subtitle: 'اختر نصاً أو تصفّح التصنيفات',
-                            onTap: () {
-                              Navigator.pop(sheetContext);
-                              _showDhikrCatalogSheet();
+                          SwitchListTile.adaptive(
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 8),
+                            title: const Text('الاهتزاز عند الضغط'),
+                            subtitle: const Text(
+                                'فعّل أو أوقف الاهتزاز مع كل تسبيحة.'),
+                            value: _vibrationEnabled,
+                            onChanged: (value) {
+                              setState(() => _vibrationEnabled = value);
+                              setSheetState(() {});
+                              _saveTasbihState();
                             },
                           ),
-                          const CalmDivider(),
-                          CalmActionTile(
-                            icon: Icons.flag_outlined,
-                            title: 'الأوراد والتحديات',
-                            subtitle: 'تابع ورداً قائماً أو أنشئ تحدياً خاصاً',
-                            onTap: () {
-                              Navigator.pop(sheetContext);
-                              _showChallengesSheet();
-                            },
-                          ),
-                          const CalmDivider(),
-                          CalmActionTile(
-                            icon: Icons.history_rounded,
-                            title: 'السجل',
-                            subtitle: 'عرض سجلّك اليومي',
-                            onTap: () {
-                              Navigator.pop(sheetContext);
-                              FirdawsNavBridge.jumpTo(1);
-                            },
-                          ),
-                          const CalmDivider(),
-                          CalmActionTile(
-                            icon: Icons.spa_outlined,
-                            title: 'جنتي',
-                            subtitle: 'متابعة غراس الذكر',
-                            onTap: () {
-                              Navigator.pop(sheetContext);
-                              FirdawsNavBridge.jumpTo(5, jannatiTab: 0);
+                          const Divider(height: 1),
+                          SwitchListTile.adaptive(
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 8),
+                            title: const Text('واجهة مبسطة'),
+                            subtitle: const Text(
+                                'أظهر الذكر والعداد والهدف، وأخفِ الخيارات الأقل استخداماً.'),
+                            value: _simpleViewEnabled,
+                            onChanged: (value) {
+                              setSheetState(() {});
+                              unawaited(_setSimpleView(value));
                             },
                           ),
                         ],
                       ),
                     ),
-                  ),
-                ],
-              ),
+                    const SizedBox(height: 20),
+                    ParadiseSection(
+                      title: 'انتقال سريع',
+                      child: CalmCard(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Column(
+                          children: [
+                            CalmActionTile(
+                              icon: Icons.menu_book_outlined,
+                              title: 'مكتبة الأذكار',
+                              subtitle: 'اختر نصاً أو تصفّح التصنيفات',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                _showDhikrCatalogSheet();
+                              },
+                            ),
+                            const CalmDivider(),
+                            CalmActionTile(
+                              icon: Icons.flag_outlined,
+                              title: 'الأوراد والتحديات',
+                              subtitle:
+                                  'تابع ورداً قائماً أو أنشئ تحدياً خاصاً',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                _showChallengesSheet();
+                              },
+                            ),
+                            const CalmDivider(),
+                            CalmActionTile(
+                              icon: Icons.history_rounded,
+                              title: 'السجل',
+                              subtitle: 'عرض سجلّك اليومي',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                FirdawsNavBridge.jumpTo(1);
+                              },
+                            ),
+                            const CalmDivider(),
+                            CalmActionTile(
+                              icon: Icons.spa_outlined,
+                              title: 'جنتي',
+                              subtitle: 'متابعة غراس الذكر',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                FirdawsNavBridge.jumpTo(5, jannatiTab: 0);
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -1321,20 +1323,20 @@ class _TasbihScreenState extends State<TasbihScreen> {
             spacing: 8,
             runSpacing: 8,
             alignment: WrapAlignment.center,
-              children: [
-                if (!hasActiveChallenge)
-                  OutlinedButton.icon(
+            children: [
+              if (!hasActiveChallenge)
+                OutlinedButton.icon(
                   onPressed: _showTargetDialog,
-                    icon: const Icon(Icons.flag_outlined, size: 18),
-                    label: const Text('تغيير الهدف'),
-                  ),
-                if (_lastResetSnapshot != null)
-                  OutlinedButton.icon(
-                    onPressed: _undoReset,
-                    icon: const Icon(Icons.undo_rounded, size: 18),
-                    label: const Text('تراجع عن التصفير'),
-                  ),
-                TextButton.icon(
+                  icon: const Icon(Icons.flag_outlined, size: 18),
+                  label: const Text('تغيير الهدف'),
+                ),
+              if (_lastResetSnapshot != null)
+                OutlinedButton.icon(
+                  onPressed: _undoReset,
+                  icon: const Icon(Icons.undo_rounded, size: 18),
+                  label: const Text('تراجع عن التصفير'),
+                ),
+              TextButton.icon(
                 onPressed: _confirmReset,
                 icon: const Icon(Icons.restart_alt_rounded, size: 18),
                 label: const Text('إعادة العدّ'),
@@ -1451,6 +1453,7 @@ class _TasbihScreenState extends State<TasbihScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const FeatureHelp(feature: FeatureHelpFeature.tasbih),
           if (_isLoadingState || _stateLoadFailed) _buildLoadNotice(),
           if (_simpleViewEnabled)
             _buildSimpleView(
@@ -1461,94 +1464,94 @@ class _TasbihScreenState extends State<TasbihScreen> {
               progress: progress,
             ),
           if (!_simpleViewEnabled) ...[
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final dhikrPanel = _buildDhikrPanel(
-                activeChallenge: activeChallenge,
-                activeDhikr: activeDhikr,
-              );
-              final counterPanel = _buildCounterPanel(
-                effectiveTarget: effectiveTarget,
-                remaining: remaining,
-                progress: progress,
-                hasActiveChallenge: activeChallenge != null,
-              );
-              if (constraints.maxWidth >= 760) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(flex: 5, child: dhikrPanel),
-                    const SizedBox(width: 16),
-                    Expanded(flex: 5, child: counterPanel),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  dhikrPanel,
-                  const SizedBox(height: 14),
-                  counterPanel,
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 22),
-          ParadiseSection(
-            title: 'حصادك في السبحة',
-            child: LayoutBuilder(
+            LayoutBuilder(
               builder: (context, constraints) {
-                final tileWidth = (constraints.maxWidth - 10) / 2;
-                return Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
+                final dhikrPanel = _buildDhikrPanel(
+                  activeChallenge: activeChallenge,
+                  activeDhikr: activeDhikr,
+                );
+                final counterPanel = _buildCounterPanel(
+                  effectiveTarget: effectiveTarget,
+                  remaining: remaining,
+                  progress: progress,
+                  hasActiveChallenge: activeChallenge != null,
+                );
+                if (constraints.maxWidth >= 760) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 5, child: dhikrPanel),
+                      const SizedBox(width: 16),
+                      Expanded(flex: 5, child: counterPanel),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox(
-                      width: tileWidth,
-                      child: ParadiseMetric(
-                        value: '$_totalLifetimeTasbih',
-                        label: 'مجموع التسبيحات',
-                        icon: Icons.all_inclusive_rounded,
-                      ),
-                    ),
-                    SizedBox(
-                      width: tileWidth,
-                      child: ParadiseMetric(
-                        value: '$_completedChallengesCount',
-                        label: 'أوراد مكتملة',
-                        icon: Icons.task_alt_rounded,
-                      ),
-                    ),
+                    dhikrPanel,
+                    const SizedBox(height: 14),
+                    counterPanel,
                   ],
                 );
               },
             ),
-          ),
-          const SizedBox(height: 22),
-          ParadiseSection(
-            title: 'متابعة المسار',
-            child: Wrap(
-              spacing: 9,
-              runSpacing: 9,
-              children: [
-                ParadiseChip(
-                  label: 'مكتبة الأذكار',
-                  icon: Icons.menu_book_outlined,
-                  onTap: _showDhikrCatalogSheet,
-                ),
-                ParadiseChip(
-                  label: 'الأوراد والتحديات',
-                  icon: Icons.flag_outlined,
-                  onTap: _showChallengesSheet,
-                ),
-                ParadiseChip(
-                  label: 'خيارات السبحة',
-                  icon: Icons.tune_rounded,
-                  onTap: _showOptionsSheet,
-                ),
-              ],
+            const SizedBox(height: 22),
+            ParadiseSection(
+              title: 'حصادك في السبحة',
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final tileWidth = (constraints.maxWidth - 10) / 2;
+                  return Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      SizedBox(
+                        width: tileWidth,
+                        child: ParadiseMetric(
+                          value: '$_totalLifetimeTasbih',
+                          label: 'مجموع التسبيحات',
+                          icon: Icons.all_inclusive_rounded,
+                        ),
+                      ),
+                      SizedBox(
+                        width: tileWidth,
+                        child: ParadiseMetric(
+                          value: '$_completedChallengesCount',
+                          label: 'أوراد مكتملة',
+                          icon: Icons.task_alt_rounded,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
+            const SizedBox(height: 22),
+            ParadiseSection(
+              title: 'متابعة المسار',
+              child: Wrap(
+                spacing: 9,
+                runSpacing: 9,
+                children: [
+                  ParadiseChip(
+                    label: 'مكتبة الأذكار',
+                    icon: Icons.menu_book_outlined,
+                    onTap: _showDhikrCatalogSheet,
+                  ),
+                  ParadiseChip(
+                    label: 'الأوراد والتحديات',
+                    icon: Icons.flag_outlined,
+                    onTap: _showChallengesSheet,
+                  ),
+                  ParadiseChip(
+                    label: 'خيارات السبحة',
+                    icon: Icons.tune_rounded,
+                    onTap: _showOptionsSheet,
+                  ),
+                ],
+              ),
+            ),
           ],
         ],
       ),

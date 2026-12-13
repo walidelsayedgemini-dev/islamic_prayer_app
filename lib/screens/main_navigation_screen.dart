@@ -599,13 +599,13 @@ class FirdawsLibraryPage extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           ParadiseSection(
-            title: 'بحث موحّد في المكتبة',
+            title: 'بحث موحّد في الفردوس',
             child: _LibraryDoor(
               data: _LibraryDoorData(
                 icon: Icons.search_rounded,
-                title: 'ابحث في القرآن والأذكار والحديث والقصص والكتب',
+                title: 'ابحث في النصوص والإعدادات والأدوات والألعاب',
                 subtitle:
-                    'بحث محلي فوري في النصوص والمراجع المتاحة على الجهاز.',
+                    'بحث محلي فوري في المحتوى والوجهات المتاحة على الجهاز.',
                 onTap: () => open(const UnifiedSearchScreen()),
               ),
             ),

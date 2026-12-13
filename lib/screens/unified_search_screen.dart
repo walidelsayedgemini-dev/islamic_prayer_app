@@ -5,13 +5,25 @@ import 'package:provider/provider.dart';
 
 import '../models/unified_search_result.dart';
 import '../providers/settings_provider.dart';
+import '../services/search_history_store.dart';
 import '../services/unified_search_service.dart';
 import '../theme/islamic_theme.dart';
+import 'about_me_screen.dart';
+import 'arena_hub_screen.dart';
+import 'backup_screen.dart';
+import 'events_missions_screen.dart';
+import 'family_challenge_screen.dart';
+import 'game_journey_screen.dart';
+import 'hasanat_store_screen.dart';
 import 'islamic_books_sheet.dart';
 import 'islamic_stories_screen.dart';
+import 'main_navigation_screen.dart';
+import 'prayer_stats_screen.dart';
+import 'privacy_data_screen.dart';
 import 'quran_azkar_sheet.dart';
 import 'quran_reader_screen.dart';
 import 'sahih_hadith_screen.dart';
+import 'settings_screen.dart';
 
 class UnifiedSearchScreen extends StatefulWidget {
   const UnifiedSearchScreen({super.key});
@@ -27,11 +39,31 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
   Timer? _debounce;
   String _query = '';
   List<UnifiedSearchResult> _results = const [];
+  final SearchHistoryStore _historyStore = SearchHistoryStore();
+  List<String> _history = const [];
   bool _loading = false;
   String? _error;
   int _requestVersion = 0;
   final Set<UnifiedSearchSource> _selectedSources =
       UnifiedSearchSource.values.toSet();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHistory();
+  }
+
+  Future<void> _loadHistory() async {
+    final history = await _historyStore.load();
+    if (!mounted) return;
+    setState(() => _history = history);
+  }
+
+  Future<void> _rememberQuery(String query) async {
+    final history = await _historyStore.add(query);
+    if (!mounted) return;
+    setState(() => _history = history);
+  }
 
   @override
   void dispose() {
@@ -62,7 +94,11 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
     });
   }
 
-  Future<void> _runSearch(String query, int requestVersion) async {
+  Future<void> _runSearch(
+    String query,
+    int requestVersion, {
+    bool saveToHistory = false,
+  }) async {
     try {
       final results = await UnifiedSearchService.search(
         query,
@@ -74,6 +110,7 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
         _loading = false;
         _error = null;
       });
+      if (saveToHistory) await _rememberQuery(query);
     } catch (_) {
       if (!mounted || requestVersion != _requestVersion) return;
       setState(() {
@@ -93,6 +130,19 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
       _error = null;
     });
     _runSearch(_query, requestVersion);
+  }
+
+  void _submitQuery(String value) {
+    final normalized = UnifiedSearchService.normalizeQuery(value);
+    if (normalized.runes.length < UnifiedSearchService.minQueryLength) return;
+    _debounce?.cancel();
+    final requestVersion = ++_requestVersion;
+    setState(() {
+      _query = value;
+      _loading = true;
+      _error = null;
+    });
+    _runSearch(value, requestVersion, saveToHistory: true);
   }
 
   void _clearQuery() {
@@ -126,13 +176,30 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
     _onQueryChanged(suggestion);
   }
 
+  void _selectHistory(String query) {
+    _controller.text = query;
+    _submitQuery(query);
+  }
+
+  Future<void> _removeHistory(String query) async {
+    final history = await _historyStore.remove(query);
+    if (!mounted) return;
+    setState(() => _history = history);
+  }
+
+  Future<void> _clearHistory() async {
+    await _historyStore.clear();
+    if (!mounted) return;
+    setState(() => _history = const []);
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       backgroundColor: scheme.surface,
       appBar: AppBar(
-        title: const Text('البحث في المكتبة'),
+        title: const Text('البحث في الفردوس'),
         centerTitle: false,
       ),
       body: Directionality(
@@ -153,14 +220,11 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
                       textInputAction: TextInputAction.search,
                       onChanged: _onQueryChanged,
                       onSubmitted: (value) {
-                        _debounce?.cancel();
-                        final requestVersion = ++_requestVersion;
-                        _runSearch(value, requestVersion);
+                        _submitQuery(value);
                       },
                       decoration: InputDecoration(
-                        labelText: 'بحث في المكتبة',
-                        hintText:
-                            'ابحث في القرآن والأذكار والحديث والقصص والكتب',
+                        labelText: 'بحث في الفردوس',
+                        hintText: 'ابحث في النصوص والإعدادات والأدوات والألعاب',
                         prefixIcon:
                             Icon(Icons.search_rounded, color: scheme.primary),
                         suffixIcon: _query.isEmpty
@@ -180,7 +244,7 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'بحث محلي في النصوص والمراجع المحفوظة على الجهاز.',
+                      'بحث محلي في المحتوى والإعدادات والأدوات والألعاب الموجودة على الجهاز.',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
@@ -230,11 +294,14 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
 
   Widget _buildResultsBody(BuildContext context, ColorScheme scheme) {
     if (_query.trim().isEmpty) {
+      if (_history.isNotEmpty) {
+        return _buildHistoryBody(context, scheme);
+      }
       return const _SearchMessage(
         key: ValueKey('unified-search-idle'),
         icon: Icons.manage_search_rounded,
         title: 'ابدأ البحث',
-        message: 'اكتب كلمتين على الأقل للبحث في مصادر المكتبة المحلية.',
+        message: 'اكتب كلمتين على الأقل للبحث في محتوى وأدوات التطبيق المحلية.',
       );
     }
 
@@ -332,7 +399,53 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
     );
   }
 
+  Widget _buildHistoryBody(BuildContext context, ColorScheme scheme) {
+    return ListView(
+      key: const ValueKey('unified-search-history'),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'عمليات البحث الأخيرة',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _clearHistory,
+              icon: const Icon(Icons.delete_sweep_outlined),
+              label: const Text('مسح الكل'),
+              style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        for (final query in _history)
+          Card(
+            key: ValueKey('search-history-$query'),
+            margin: const EdgeInsets.only(bottom: 8),
+            child: ListTile(
+              minVerticalPadding: 8,
+              leading: Icon(Icons.history_rounded, color: scheme.primary),
+              title: Text(query, textDirection: TextDirection.rtl),
+              onTap: () => _selectHistory(query),
+              trailing: IconButton(
+                tooltip: 'حذف البحث $query',
+                onPressed: () => _removeHistory(query),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   Future<void> _openResult(UnifiedSearchResult result) async {
+    await _rememberQuery(_query);
+    if (!mounted) return;
     switch (result.source) {
       case UnifiedSearchSource.quran:
         if (result.surahNumber == null || result.ayahNumber == null) return;
@@ -361,7 +474,103 @@ class _UnifiedSearchScreenState extends State<UnifiedSearchScreen> {
       case UnifiedSearchSource.book:
         await _confirmSafeSourceOpen(result);
         return;
+      case UnifiedSearchSource.settings:
+        final sectionId = result.settingsSectionId;
+        if (sectionId == null) return;
+        await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+          builder: (_) => SettingsScreen(
+            initialSearchQuery: result.settingsQuery ?? result.title,
+            initialSectionId: sectionId,
+          ),
+        ));
+        return;
+      case UnifiedSearchSource.game:
+        final gameId = result.gameId;
+        if (gameId == null) return;
+        await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+          builder: (_) => ArenaHubScreen(initialGameId: gameId),
+        ));
+        return;
+      case UnifiedSearchSource.tool:
+        await _openTool(result.toolId);
+        return;
     }
+  }
+
+  Future<void> _openTool(String? toolId) async {
+    if (toolId == null) return;
+    switch (toolId) {
+      case 'home':
+        _leaveToMainNavigation(0);
+        return;
+      case 'journey':
+        _leaveToMainNavigation(1);
+        return;
+      case 'qibla':
+        _leaveToMainNavigation(2);
+        return;
+      case 'calendar':
+        _leaveToMainNavigation(3);
+        return;
+      case 'tasbih':
+        _leaveToMainNavigation(4);
+        return;
+      case 'jannati':
+        _leaveToMainNavigation(5);
+        return;
+      case 'help_me':
+        _leaveToMainNavigation(6);
+        return;
+      case 'more':
+        _leaveToMainNavigation(8);
+        return;
+      case 'library':
+        _leaveToMainNavigation(9);
+        return;
+      case 'settings':
+        _leaveToMainNavigation(7);
+        return;
+      case 'arena':
+        await _pushTool(const ArenaHubScreen());
+        return;
+      case 'game_journey':
+        await _pushTool(const GameJourneyScreen());
+        return;
+      case 'family_challenge':
+        await _pushTool(const FamilyChallengeScreen());
+        return;
+      case 'events_missions':
+        await _pushTool(const EventsMissionsScreen());
+        return;
+      case 'hasanat_store':
+        await _pushTool(const HasanatStoreScreen());
+        return;
+      case 'prayer_stats':
+        await _pushTool(const PrayerStatsScreen());
+        return;
+      case 'backup':
+        await _pushTool(const BackupScreen());
+        return;
+      case 'privacy':
+        await _pushTool(const PrivacyDataScreen());
+        return;
+      case 'about_me':
+        await _pushTool(const AboutMeScreen());
+        return;
+      case 'millionaire':
+        await _pushTool(
+            const ArenaHubScreen(initialGameId: 'islamic_millionaire'));
+        return;
+    }
+  }
+
+  Future<void> _pushTool(Widget page) => Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(builder: (_) => page),
+      );
+
+  void _leaveToMainNavigation(int pageIndex) {
+    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+    FirdawsNavBridge.jumpTo(pageIndex);
   }
 
   Future<void> _confirmSafeSourceOpen(UnifiedSearchResult result) async {
@@ -532,6 +741,9 @@ class _SearchResultCard extends StatelessWidget {
         UnifiedSearchSource.hadith => Icons.format_quote_rounded,
         UnifiedSearchSource.story => Icons.auto_stories_outlined,
         UnifiedSearchSource.book => Icons.library_books_outlined,
+        UnifiedSearchSource.settings => Icons.tune_rounded,
+        UnifiedSearchSource.tool => Icons.apps_rounded,
+        UnifiedSearchSource.game => Icons.sports_esports_outlined,
       };
 
   List<TextSpan> _highlightSpans(String text, String rawQuery, Color accent) {

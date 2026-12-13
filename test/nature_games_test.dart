@@ -187,9 +187,10 @@ void main() {
           matching: find.byType(Scrollable),
         )
         .first;
-    final searchField = find.byType(TextField);
-    await tester.scrollUntilVisible(searchField, 300,
-        scrollable: galleryScrollable);
+    final searchField = find.descendant(
+      of: find.byType(ThemeHubSheet),
+      matching: find.byType(TextField),
+    );
     await tester.enterText(searchField, 'koutoubia_marrakech');
     await tester.pump(const Duration(milliseconds: 200));
 
@@ -200,7 +201,23 @@ void main() {
     expect(targetImage, findsOneWidget,
         reason: 'The filtered Koutoubia card should build its own image.');
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(choice);
+    final choiceCard =
+        find.ancestor(of: choice, matching: find.byType(InkWell)).first;
+    await tester.ensureVisible(choiceCard);
+    await tester.tapAt(const Offset(160, 232));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('معاينة قبل التطبيق'), findsOneWidget);
+    expect(settings.selectedTheme, isNot('koutoubia_marrakech'));
+    await tester.ensureVisible(find.text('إلغاء'));
+    await tester.tap(find.text('إلغاء'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(settings.selectedTheme, isNot('koutoubia_marrakech'));
+    await tester.scrollUntilVisible(choice, 300, scrollable: galleryScrollable);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tapAt(const Offset(160, 232));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.ensureVisible(find.text('تفعيل هذا المظهر'));
+    await tester.tap(find.text('تفعيل هذا المظهر'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(settings.selectedTheme, 'koutoubia_marrakech');
     final prefs = await SharedPreferences.getInstance();

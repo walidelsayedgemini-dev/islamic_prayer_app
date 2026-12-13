@@ -31,9 +31,15 @@ import 'adhan_skin_gallery_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen(
-      {super.key, this.notificationCapabilities, this.onNavigate});
+      {super.key,
+      this.notificationCapabilities,
+      this.onNavigate,
+      this.initialSearchQuery,
+      this.initialSectionId});
 
   final void Function(int pageIndex)? onNavigate;
+  final String? initialSearchQuery;
+  final String? initialSectionId;
 
   final NotificationPlatformCapabilities? notificationCapabilities;
 
@@ -76,6 +82,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    final initialQuery = widget.initialSearchQuery?.trim() ?? '';
+    if (initialQuery.isNotEmpty) {
+      _settingsSearchController.text = initialQuery;
+      _settingsQuery = initialQuery;
+    }
+    final initialSectionId = widget.initialSectionId;
+    if (initialSectionId != null && initialSectionId.isNotEmpty) {
+      _sectionExpanded[initialSectionId] = true;
+    }
     _settingsSearchController.addListener(_onSettingsSearchChanged);
     _loadDiagnostics();
   }
@@ -407,7 +422,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         id: 'comfort',
         title: 'الراحة والقراءة',
         icon: Icons.accessibility_new_rounded,
-        keywords: const ['راحة تكبير النص تباين حركة تسهيل'],
+        keywords: const ['راحة تكبير النص حجم الخط تباين حركة تسهيل'],
         builder: () => const ComfortSettingsSection(),
       ),
       _SettingsSectionDefinition(

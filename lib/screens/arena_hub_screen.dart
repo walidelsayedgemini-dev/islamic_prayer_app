@@ -21,11 +21,13 @@ import 'millionaire_quiz_screen.dart';
 class ArenaHubScreen extends StatefulWidget {
   final ArenaPlayMode initialPlayMode;
   final String? initialFamilyRivalId;
+  final String? initialGameId;
 
   const ArenaHubScreen({
     super.key,
     this.initialPlayMode = ArenaPlayMode.vsVirtualRival,
     this.initialFamilyRivalId,
+    this.initialGameId,
   });
 
   @override
@@ -40,6 +42,7 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
   ArenaEngineType? _selectedEngine;
   bool _showAllGames = false;
   bool _showFavoritesOnly = false;
+  bool _initialGameOpened = false;
   late ArenaPlayMode _preferredMode;
   final ArenaLibraryStore _libraryStore = ArenaLibraryStore();
   late final Future<void> _libraryReadyFuture;
@@ -57,6 +60,34 @@ class _ArenaHubScreenState extends State<ArenaHubScreen> {
     super.initState();
     _preferredMode = widget.initialPlayMode;
     _libraryReadyFuture = _loadLibrary();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _openInitialGame();
+    });
+  }
+
+  Future<void> _openInitialGame() async {
+    final gameId = widget.initialGameId;
+    if (gameId == null || _initialGameOpened) return;
+    await _libraryReadyFuture;
+    if (!mounted || _initialGameOpened) return;
+    ArenaFeaturedGame? destination;
+    for (final candidate in ArenaGamesCatalog.featuredGames) {
+      if (candidate.id == gameId) {
+        destination = candidate;
+        break;
+      }
+    }
+    if (destination == null) {
+      for (final game in ArenaGamesCatalog.allGames) {
+        if (game.id == gameId) {
+          destination = ArenaFeaturedGame.fromDefinition(game);
+          break;
+        }
+      }
+    }
+    if (destination == null) return;
+    _initialGameOpened = true;
+    _openFeaturedGame(destination);
   }
 
   Future<void> _loadLibrary() async {
