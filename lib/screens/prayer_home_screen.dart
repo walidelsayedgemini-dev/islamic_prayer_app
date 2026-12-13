@@ -12,6 +12,7 @@ import '../models/hijri_calendar_model.dart';
 import '../models/prayer_info.dart';
 import '../models/prayer_model.dart';
 import '../providers/settings_provider.dart';
+import '../services/home_shortcuts_store.dart';
 import '../theme/islamic_theme.dart';
 import '../widgets/audio_download_manager_sheet.dart';
 import '../widgets/calm_ui.dart';
@@ -41,12 +42,25 @@ class PrayerHomeScreen extends StatefulWidget {
 class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
   Timer? _ticker;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  List<String> _selectedShortcutIds =
+      List<String>.of(HomeShortcutsStore.defaultIds);
+  bool _shortcutSelectionChanged = false;
+  bool _shortcutsExpanded = false;
 
   @override
   void initState() {
     super.initState();
+    unawaited(_loadShortcutSelection());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _loadShortcutSelection() async {
+    final stored = await HomeShortcutsStore.load();
+    if (!mounted || _shortcutSelectionChanged || stored == null) return;
+    setState(() {
+      _selectedShortcutIds = HomeShortcutsStore.sanitize(stored);
     });
   }
 
@@ -867,41 +881,46 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
     );
   }
 
-  Widget _buildShortcutSection(BuildContext context) {
-    final theme = Theme.of(context);
-    final accent = theme.colorScheme.primary;
-    final shortcuts = <_HomeShortcut>[
+  List<_HomeShortcut> _homeShortcuts(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return <_HomeShortcut>[
       _HomeShortcut(
+        id: HomeShortcutsStore.quranId,
         icon: Icons.menu_book_rounded,
         title: 'القرآن الكريم',
         subtitle: 'متابعة القراءة',
         onTap: () => QuranAzkarSheet.showQuranReader(context, accent),
       ),
       _HomeShortcut(
+        id: HomeShortcutsStore.azkarId,
         icon: Icons.volunteer_activism_outlined,
         title: 'أذكار المسلم',
         subtitle: 'أذكار اليوم',
         onTap: () => QuranAzkarSheet.showAzkarReader(context, accent),
       ),
       _HomeShortcut(
+        id: HomeShortcutsStore.qiblaId,
         icon: Icons.explore_outlined,
         title: 'اتجاه القبلة',
         subtitle: 'البوصلة',
         onTap: () => FirdawsNavBridge.jumpTo(2),
       ),
       _HomeShortcut(
+        id: HomeShortcutsStore.calendarId,
         icon: Icons.calendar_month_outlined,
         title: 'التقويم',
         subtitle: 'الهجري والمناسبات',
         onTap: () => FirdawsNavBridge.jumpTo(3),
       ),
       _HomeShortcut(
+        id: HomeShortcutsStore.journeyId,
         icon: Icons.fact_check_outlined,
         title: 'رحلتي',
         subtitle: 'السجل والطاعات',
         onTap: () => FirdawsNavBridge.jumpTo(1, journeyTab: 0),
       ),
       _HomeShortcut(
+        id: HomeShortcutsStore.arenaId,
         icon: Icons.sports_esports_outlined,
         title: 'صالة الألعاب',
         subtitle: 'تجارب مختارة بعناية',
@@ -910,6 +929,7 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
         ),
       ),
       _HomeShortcut(
+        id: HomeShortcutsStore.gameJourneyId,
         icon: Icons.route_rounded,
         title: 'رحلة الألعاب',
         subtitle: 'مراحل وتحديات أسبوعية اختيارية',
@@ -918,36 +938,103 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
         ),
       ),
     ];
+  }
+
+  Future<void> _customizeShortcuts(List<_HomeShortcut> shortcuts) async {
+    final selected = await showModalBottomSheet<List<String>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (_) => _HomeShortcutCustomizationSheet(
+        shortcuts: shortcuts,
+        selectedIds: _selectedShortcutIds,
+      ),
+    );
+    if (!mounted || selected == null) return;
+    final sanitized = HomeShortcutsStore.sanitize(selected);
+    _shortcutSelectionChanged = true;
+    final saved = await HomeShortcutsStore.save(sanitized);
+    if (!mounted) return;
+    if (!saved) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('تعذر حفظ اختصاراتك؛ بقي الاختيار السابق دون تغيير.'),
+      ));
+      return;
+    }
+    setState(() => _selectedShortcutIds = sanitized);
+  }
+
+  Widget _buildShortcutSection(BuildContext context) {
+    final theme = Theme.of(context);
+    final shortcuts = _homeShortcuts(context);
+    final byId = {for (final shortcut in shortcuts) shortcut.id: shortcut};
+    final selected = [
+      for (final id in _selectedShortcutIds)
+        if (byId.containsKey(id)) byId[id]!,
+    ];
+    final remaining = [
+      for (final shortcut in shortcuts)
+        if (!selected.any((item) => item.id == shortcut.id)) shortcut,
+    ];
+    final visible = _shortcutsExpanded ? [...selected, ...remaining] : selected;
 
     return ParadiseSection(
       title: 'مسارات أخرى لليوم',
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final columns = constraints.maxWidth >= 820
-              ? 3
-              : constraints.maxWidth >= 350
-                  ? 2
-                  : 1;
-          const spacing = 12.0;
-          final itemWidth =
-              (constraints.maxWidth - spacing * (columns - 1)) / columns;
-          final compact = columns > 1 && itemWidth < 230;
-          return Wrap(
-            spacing: spacing,
-            runSpacing: spacing,
-            children: [
-              for (final shortcut in shortcuts)
-                SizedBox(
-                  width: itemWidth,
-                  child: _buildShortcutPortal(
-                    theme,
-                    shortcut,
-                    compact: compact,
-                  ),
+      action: TextButton.icon(
+        onPressed: () => _customizeShortcuts(shortcuts),
+        icon: const Icon(Icons.tune_rounded, size: 18),
+        label: const Text('تخصيص'),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 820
+                  ? 3
+                  : constraints.maxWidth >= 350
+                      ? 2
+                      : 1;
+              const spacing = 12.0;
+              final itemWidth =
+                  (constraints.maxWidth - spacing * (columns - 1)) / columns;
+              final compact = columns > 1 && itemWidth < 230;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  for (final shortcut in visible)
+                    SizedBox(
+                      width: itemWidth,
+                      child: _buildShortcutPortal(
+                        theme,
+                        shortcut,
+                        compact: compact,
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          if (remaining.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: AlignmentDirectional.center,
+              child: TextButton.icon(
+                onPressed: () => setState(
+                  () => _shortcutsExpanded = !_shortcutsExpanded,
                 ),
-            ],
-          );
-        },
+                icon: Icon(
+                  _shortcutsExpanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                ),
+                label: Text(_shortcutsExpanded ? 'عرض أقل' : 'عرض المزيد'),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -1551,6 +1638,113 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen> {
   }
 }
 
+class _HomeShortcutCustomizationSheet extends StatefulWidget {
+  final List<_HomeShortcut> shortcuts;
+  final List<String> selectedIds;
+
+  const _HomeShortcutCustomizationSheet({
+    required this.shortcuts,
+    required this.selectedIds,
+  });
+
+  @override
+  State<_HomeShortcutCustomizationSheet> createState() =>
+      _HomeShortcutCustomizationSheetState();
+}
+
+class _HomeShortcutCustomizationSheetState
+    extends State<_HomeShortcutCustomizationSheet> {
+  late final List<String> _selectedIds =
+      HomeShortcutsStore.sanitize(widget.selectedIds);
+
+  void _toggle(String id, bool selected) {
+    setState(() {
+      if (selected) {
+        if (_selectedIds.length < 4 && !_selectedIds.contains(id)) {
+          _selectedIds.add(id);
+        }
+      } else if (_selectedIds.length > 1) {
+        _selectedIds.remove(id);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .86,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.outlineVariant,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'تخصيص الاختصارات',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'اختر حتى ٤ اختصارات تظهر أولاً في الصفحة الرئيسية.',
+                softWrap: true,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: widget.shortcuts.length,
+                  itemBuilder: (context, index) {
+                    final shortcut = widget.shortcuts[index];
+                    final selected = _selectedIds.contains(shortcut.id);
+                    final atLimit = _selectedIds.length >= 4 && !selected;
+                    return CheckboxListTile(
+                      value: selected,
+                      onChanged: atLimit
+                          ? null
+                          : (value) => _toggle(shortcut.id, value ?? false),
+                      secondary: CalmIconBadge(shortcut.icon, size: 38),
+                      title: Text(shortcut.title, softWrap: true),
+                      subtitle: Text(shortcut.subtitle, softWrap: true),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(_selectedIds),
+                child: const Text('حفظ الاختيارات'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _DashboardMetaChip extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -1608,12 +1802,14 @@ class _ScheduledPrayer {
 }
 
 class _HomeShortcut {
+  final String id;
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
 
   const _HomeShortcut({
+    required this.id,
     required this.icon,
     required this.title,
     required this.subtitle,

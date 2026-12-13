@@ -106,11 +106,14 @@ class ParadiseHero extends StatelessWidget {
                         const Icon(Icons.spa_outlined,
                             color: Color(0xFFE8D6A7), size: 17),
                         const SizedBox(width: 7),
-                        Text(
-                          'مساحة للسكينة',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
+                        Flexible(
+                          child: Text(
+                            'مساحة للسكينة',
+                            softWrap: true,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],
